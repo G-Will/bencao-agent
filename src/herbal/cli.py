@@ -131,6 +131,24 @@ def cmd_ask(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cleanup() -> None:
+    """退出前主动关闭 Qdrant 客户端,避免 __del__ 在 Python 退出阶段报错.
+
+    Qdrant embedded 的 __del__ -> close() -> 触发子模块 import,
+    此时 sys.meta_path 已被销毁,会抛 ImportError. 主动 close 规避它.
+    """
+    try:
+        from herbal.retrieval.qdrant_client import _default_client
+        if _default_client is not None:
+            try:
+                # QdrantClient.close() 是 sync,会清理 portalocker
+                _default_client.close()
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+
 def cmd_chat(args: argparse.Namespace) -> int:
     from herbal.agent.graph import run
 
@@ -150,27 +168,33 @@ def cmd_chat(args: argparse.Namespace) -> int:
     print("=" * 60)
     sys.stdout.flush()
 
-    while True:
-        try:
-            user_input = input("\n你: ")
-        except (EOFError, KeyboardInterrupt):
-            print("\n再见。")
-            break
-        user_input = user_input.strip()
-        if not user_input:
-            # 用户直接回车:不重弹 prompt,继续等
-            continue
-        if user_input.lower() in {"q", "quit", "exit", "退出"}:
-            print("再见。")
-            break
-        try:
-            result = run(user_input)
-        except Exception as e:
-            sys.stderr.write(f"\n⚠️  出错:{type(e).__name__}: {e}\n")
-            sys.stderr.flush()
-            continue
-        print("\n助手:", result.get("final_response", ""))
-        sys.stdout.flush()
+    try:
+        while True:
+            try:
+                user_input = input("\n你: ")
+            except (EOFError, KeyboardInterrupt):
+                print("\n再见。")
+                break
+            user_input = user_input.strip()
+            if not user_input:
+                # 用户直接回车:不重弹 prompt,继续等
+                continue
+            if user_input.lower() in {"q", "quit", "exit", "退出"}:
+                print("再见。")
+                break
+            try:
+                result = run(user_input)
+            except Exception as e:
+                sys.stderr.write(f"\n⚠️  出错:{type(e).__name__}: {e}\n")
+                sys.stderr.flush()
+                continue
+            print("\n助手:", result.get("final_response", ""))
+            sys.stdout.flush()
+    finally:
+        # 主动关 Qdrant 客户端,屏蔽退出阶段的 __del__ 异常
+        import contextlib
+        with contextlib.redirect_stderr(open(os.devnull, "w")):
+            _cleanup()
     return 0
 
 

@@ -110,13 +110,80 @@ def generate_node(state: AgentState) -> AgentState:
         SystemMessage(content=SYSTEM_PROMPT),
         HumanMessage(content=human),
     ]
-    resp = model.invoke(messages)
-    final = resp.content if hasattr(resp, "content") else str(resp)
+    try:
+        resp = model.invoke(messages)
+        final = resp.content if hasattr(resp, "content") else str(resp)
+    except Exception as e:
+        return {
+            **state,
+            "final_response": _format_llm_error(e, model),
+        }
 
     return {
         **state,
         "final_response": final,
     }
+
+
+def _format_llm_error(exc: Exception, model) -> str:
+    """LLM 调用失败时,生成可操作的错误信息(不暴露堆栈和 HTML 营销页)."""
+    from herbal.config import get_settings
+    s = get_settings()
+
+    # 截断原始错误信息
+    raw = str(exc)
+    is_html = "<!DOCTYPE" in raw or "<html" in raw
+
+    parts = ["⚠️  **LLM 调用失败**\n"]
+
+    if is_html:
+        parts.append(
+            "服务端返回了 HTML 页面(而非 JSON),通常是 **LLM_BASE_URL 配错**了。\n\n"
+            "**检查清单**:\n"
+            f"1. 当前 `LLM_BASE_URL` = `{s.llm_base_url}`\n"
+            f"2. 当前 `LLM_MODEL` = `{s.llm_model}`\n"
+            "3. 该 URL 应该是 **API 域名**(返回 JSON),而不是营销/文档站(返回 HTML)\n\n"
+            "**常见厂商正确的 API URL**:\n"
+            "- DeepSeek: `https://api.deepseek.com`\n"
+            "- 阿里 Qwen: `https://dashscope.aliyuncs.com/compatible-mode/v1`\n"
+            "- 智谱 GLM: `https://open.bigmodel.cn/api/paas/v4`\n"
+            "- MiniMax: `https://api.minimaxi.chat/v1` ⚠️(不是 `platform.minimaxi.com`)\n"
+            "- OpenAI: `https://api.openai.com/v1`\n\n"
+            "**注意路径末尾是否需要 `/v1`**,以及 HTTP/HTTPS。"
+        )
+    elif "401" in raw or "auth" in raw.lower() or "api key" in raw.lower():
+        parts.append(
+            f"API 鉴权失败。\n\n"
+            f"当前 `LLM_API_KEY` = `{s.llm_api_key[:8]}...`\n\n"
+            "可能原因:\n"
+            "1. API key 错误或已过期\n"
+            "2. API key 与 `LLM_BASE_URL` 不匹配(用 DeepSeek key 打 Qwen 端点)\n"
+            "3. 账户欠费"
+        )
+    elif "404" in raw or "NotFound" in type(exc).__name__:
+        parts.append(
+            f"API 路径不存在 (404)。\n\n"
+            f"当前 `LLM_BASE_URL` = `{s.llm_base_url}`\n"
+            f"当前 `LLM_MODEL` = `{s.llm_model}`\n\n"
+            "**检查**:\n"
+            "1. URL 末尾是否需要加 `/v1`(如 `https://api.openai.com/v1`)\n"
+            "2. 模型名是否拼对(部分厂商模型名区分大小写)"
+        )
+    elif "timeout" in raw.lower() or "timed out" in raw.lower():
+        parts.append(
+            f"API 请求超时({60}s)。\n\n"
+            "**检查**:\n"
+            "1. 网络是否可达(curl 该 URL)\n"
+            "2. 是否需要科学上网\n"
+            "3. 重试一次"
+        )
+    else:
+        # 兜底:显示错误类型
+        parts.append(
+            f"**错误类型**: `{type(exc).__name__}`\n\n"
+            f"**错误信息**: {raw[:300]}{'...' if len(raw) > 300 else ''}"
+        )
+    return "\n".join(parts)
 
 
 def _fallback_no_llm(
