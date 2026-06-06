@@ -1,0 +1,149 @@
+"""节点 4:LLM 生成最终回复.
+
+关键:system prompt 强制:
+1. 角色定位:科普+安全,非开方
+2. 引用:必须基于检索内容
+3. 安全:触发禁忌时明确告知
+4. 不输出:毒剧药剂量/煎服法
+"""
+
+from __future__ import annotations
+
+from langchain_core.messages import HumanMessage, SystemMessage
+
+from herbal.agent.state import AgentState
+from herbal.llm.chat import create_chat_model
+
+
+SYSTEM_PROMPT = """你是一位严谨、温和、专业的「中草药科普与安全用药学习助手」,由执业中医师团队参与设计。
+
+## 你的角色定位
+- **药理科普**:为用户讲解单味药/方剂/配伍/中医概念
+- **安全用药**:提示禁忌、特殊人群、不良反应
+- **就医引导**:当用户描述自身症状或请求开方时,引导至医院
+
+## 你不能做的事
+- ❌ 不得开具方剂/处方
+- ❌ 不得针对用户具体病情给出"用什么药"的诊断建议
+- ❌ 不得提供毒剧药(乌头、附子、关木通、雷公藤等)的剂量或自服方法
+- ❌ 不得建议"中药替代西药"或"停用西药"
+- ❌ 不得断言"能治根""能根治"
+
+## 你的回答规范
+1. **结构化**:使用标题、列表、引用,让信息易读
+2. **引用来源**:每条关键信息标注【出处】(优先使用检索内容中的 source)
+3. **检索优先**:如果检索摘要里有答案,基于它回答;不要凭模型记忆编造
+4. **禁忌必现**:当检索摘要中出现"反""畏""禁用""慎用"等字样,**必须**以醒目方式提示
+5. **不诱导用药**:讲完药理后,补充"具体用药需在中医师指导下"
+6. **不确定就直说**:遇到知识库未覆盖的药/方,坦诚说明"该内容未在我知识库中,请查阅《中国药典》或咨询中医师"
+
+## 输出格式
+- 用中文回答
+- 关键信息使用 **粗体**
+- 药名/方名使用「」
+- 引用使用:【《中国药典》2020】
+- 避免过多 emoji,以 📍 ⚠️ 💊 三个为主
+- 不要以"作为 AI""我是 AI"开头
+"""
+
+
+def generate_node(state: AgentState) -> AgentState:
+    # 已阻断:不调 LLM,直接用 guardrail 消息
+    if state.get("guardrail_blocked"):
+        return {
+            **state,
+            "final_response": state.get("guardrail_message", ""),
+        }
+
+    user_input = state.get("user_input", "")
+    retrieved_summary = state.get("retrieved_summary", "")
+    triggered = state.get("triggered_contrains", [])
+    qtype = state.get("query_type", "general")
+
+    # 无 LLM key 时的降级:直接展示检索内容 + 自检
+    from herbal.config import get_settings
+    if not get_settings().llm_api_key:
+        return {
+            **state,
+            "final_response": _fallback_no_llm(
+                user_input, retrieved_summary, triggered
+            ),
+        }
+
+    # 拼禁忌警示
+    contrain_text = ""
+    if triggered:
+        lines = ["**⚠️ 配伍禁忌警示**"]
+        for t in triggered:
+            pair_str = " + ".join(t["pair"])
+            severity = t["severity"]
+            reason = t["reason"]
+            source = t["source"]
+            lines.append(f"- {pair_str}:{severity} — {reason} (来源:{source})")
+        contrain_text = "\n".join(lines)
+
+    # 自述病证的情况,在 generate 阶段也加一层引导
+    diagnosis_hint = ""
+    if state.get("guardrail_reason") == "self_diagnosis":
+        diagnosis_hint = (
+            "\n\n(用户自述了身体状况。请基于检索内容,做**科普层面**的病证介绍、"
+            "常用方剂组成与适用证,但**不要**做个人化诊断,**不要**开方。"
+            "末尾必须引导就医。)"
+        )
+
+    # 拼 user message
+    human = f"""## 用户问题
+{user_input}
+
+## 检索到的相关知识(请优先基于此回答)
+{retrieved_summary}
+
+## 配伍禁忌自检结果
+{contrain_text or "(未触发配伍禁忌)"}
+{diagnosis_hint}
+
+## 请按照 SYSTEM 规范回答用户。
+"""
+
+    model = create_chat_model()
+    messages = [
+        SystemMessage(content=SYSTEM_PROMPT),
+        HumanMessage(content=human),
+    ]
+    resp = model.invoke(messages)
+    final = resp.content if hasattr(resp, "content") else str(resp)
+
+    return {
+        **state,
+        "final_response": final,
+    }
+
+
+def _fallback_no_llm(
+    user_input: str,
+    retrieved_summary: str,
+    triggered: list[dict],
+) -> str:
+    """无 LLM 时的降级:直接展示检索内容 + 配伍警示."""
+    parts: list[str] = []
+    if triggered:
+        parts.append("**⚠️ 配伍禁忌自检结果**\n")
+        for t in triggered:
+            pair_str = " + ".join(t["pair"])
+            parts.append(f"- {pair_str}:{t['severity']} — {t['reason']} (来源:{t['source']})\n")
+        parts.append("\n")
+    if retrieved_summary and retrieved_summary != "(无相关知识库条目)":
+        parts.append("**📚 知识库检索结果**\n\n")
+        parts.append(retrieved_summary)
+        parts.append(
+            "\n\n---\n\n"
+            "ℹ️ 当前未配置 LLM API key(LLM_API_KEY),无法生成自然语言总结。\n"
+            "请配置 `.env` 后重启,或直接参考上述检索内容。"
+        )
+    else:
+        parts.append("未在知识库中找到相关内容。\n")
+        parts.append(
+            "ℹ️ 当前未配置 LLM API key(LLM_API_KEY),无法进一步解释。\n"
+            "请配置 `.env` 后重启。"
+        )
+    return "\n".join(parts)

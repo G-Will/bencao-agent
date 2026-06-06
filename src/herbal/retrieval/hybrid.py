@@ -1,0 +1,203 @@
+"""混合检索器:BM25 + Dense,RRF 融合.
+
+数据流:
+1. seed.jsonl -> Document (loader)
+2. Document 写入 Qdrant(dense)
+3. Document 写入进程内 BM25(bm25)
+4. 查询 -> 两条通路同时检索 -> RRF 融合 -> top_k
+
+支持元数据过滤:type=herb, herb=附子 等.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+from langchain_core.documents import Document
+from langchain_qdrant import QdrantVectorStore, RetrievalMode
+from qdrant_client.http import models as qmodels
+
+from herbal.config import Settings, get_settings
+from herbal.llm.embeddings import get_embeddings
+from herbal.knowledge.loader import load_seed_documents
+from herbal.retrieval.bm25 import BM25Retriever
+from herbal.retrieval.qdrant_client import create_qdrant_client
+
+
+@dataclass
+class HybridResult:
+    document: Document
+    score: float  # RRF fused score
+    sources: list[str]  # 命中通路, ["bm25", "dense"]
+
+
+class HybridRetriever:
+    """BM25 + Dense + RRF 的混合检索器
+
+    一次性构建:加载 seed -> 嵌入 -> 写入 Qdrant + BM25 索引.
+    """
+
+    COLLECTION_NAME: str = ""  # 在 __init__ 中用 config 覆盖
+    RRF_K = 60  # RRF 中的常数
+
+    def __init__(self, settings: Settings | None = None) -> None:
+        self.settings = settings or get_settings()
+        self.COLLECTION_NAME = self.settings.qdrant_collection
+        self._client = create_qdrant_client(self.settings)
+        self._embeddings = get_embeddings(self.settings)
+        self._docs: list[Document] = []
+        self._bm25: BM25Retriever | None = None
+        self._vector_store: QdrantVectorStore | None = None
+
+    def ingest(self, *, force_recreate: bool = False) -> int:
+        """从 seed 加载并写入 Qdrant + 构建 BM25 索引.
+
+        Args:
+            force_recreate: 是否强制重建 collection.
+
+        Returns:
+            写入的文档数.
+        """
+        docs = load_seed_documents()
+        self._docs = docs
+
+        # 处理 Qdrant collection
+        collection_exists = self._client.collection_exists(self.COLLECTION_NAME)
+        if force_recreate and collection_exists:
+            self._client.delete_collection(self.COLLECTION_NAME)
+            collection_exists = False
+
+        if not collection_exists:
+            # 自己创建 collection
+            from langchain_qdrant import FastEmbedSparse
+            from qdrant_client.http import models as qmodels
+
+            self._client.create_collection(
+                collection_name=self.COLLECTION_NAME,
+                vectors_config=qmodels.VectorParams(
+                    size=self._embeddings.dim,
+                    distance=qmodels.Distance.COSINE,
+                ),
+            )
+            # 用我们自己的 client 实例化 vector store
+            self._vector_store = QdrantVectorStore(
+                client=self._client,
+                collection_name=self.COLLECTION_NAME,
+                embedding=self._embeddings,
+                retrieval_mode=RetrievalMode.DENSE,
+            )
+            self._vector_store.add_documents(docs)
+        else:
+            self._vector_store = QdrantVectorStore(
+                client=self._client,
+                collection_name=self.COLLECTION_NAME,
+                embedding=self._embeddings,
+                retrieval_mode=RetrievalMode.DENSE,
+            )
+            # collection 已存在时,补缺失的(简单实现:全量 upsert)
+            # 注意:实际生产应做 hash 去重,这里 demo 简化
+            self._vector_store.add_documents(docs)
+
+        # BM25 索引
+        self._bm25 = BM25Retriever(docs)
+        return len(docs)
+
+    def is_ready(self) -> bool:
+        return self._bm25 is not None and self._vector_store is not None
+
+    def search(
+        self,
+        query: str,
+        *,
+        k: int = 5,
+        filter_type: str | None = None,
+        filter_herb: str | None = None,
+    ) -> list[HybridResult]:
+        """混合检索
+
+        Args:
+            query: 用户查询
+            k: 最终返回的文档数
+            filter_type: 按 type 过滤,如 "herb"/"formula"/"contrain"
+            filter_herb: 按 herb 名过滤(精确匹配)
+        """
+        if not self.is_ready():
+            raise RuntimeError("请先调用 ingest() 构建索引")
+
+        # 候选:每路取 2*k
+        candidate_k = max(2 * k, 10)
+        bm25_docs = self._bm25.search(query, k=candidate_k)
+        dense_docs = self._dense_search(query, k=candidate_k)
+
+        # 元数据过滤
+        if filter_type or filter_herb:
+            def _ok(d: Document) -> bool:
+                if filter_type and d.metadata.get("type") != filter_type:
+                    return False
+                if filter_herb and d.metadata.get("herb") != filter_herb:
+                    return False
+                return True
+            bm25_docs = [d for d in bm25_docs if _ok(d)]
+            dense_docs = [d for d in dense_docs if _ok(d)]
+
+        # RRF 融合
+        fused = self._rrf_fuse(bm25_docs, dense_docs, k=k)
+        return fused
+
+    def _dense_search(self, query: str, k: int) -> list[Document]:
+        # 用 LangChain 1.x 的 QdrantVectorStore.similarity_search
+        results = self._vector_store.similarity_search(query, k=k)
+        return results
+
+    def _rrf_fuse(
+        self,
+        bm25_docs: list[Document],
+        dense_docs: list[Document],
+        *,
+        k: int,
+    ) -> list[HybridResult]:
+        """Reciprocal Rank Fusion"""
+        scores: dict[str, float] = {}
+        sources: dict[str, set[str]] = {}
+        doc_map: dict[str, Document] = {}
+
+        def _key(d: Document) -> str:
+            return d.metadata.get("id") or d.page_content[:80]
+
+        for rank, d in enumerate(bm25_docs, start=1):
+            key = _key(d)
+            scores[key] = scores.get(key, 0.0) + 1.0 / (self.RRF_K + rank)
+            sources.setdefault(key, set()).add("bm25")
+            doc_map[key] = d
+
+        for rank, d in enumerate(dense_docs, start=1):
+            key = _key(d)
+            scores[key] = scores.get(key, 0.0) + 1.0 / (self.RRF_K + rank)
+            sources.setdefault(key, set()).add("dense")
+            doc_map[key] = d
+
+        # 按 RRF 分数排序
+        sorted_keys = sorted(scores.keys(), key=lambda k_: scores[k_], reverse=True)
+        results: list[HybridResult] = []
+        for key in sorted_keys[:k]:
+            results.append(
+                HybridResult(
+                    document=doc_map[key],
+                    score=scores[key],
+                    sources=sorted(sources.get(key, set())),
+                )
+            )
+        return results
+
+
+# 单例
+_default_retriever: HybridRetriever | None = None
+
+
+def get_retriever(settings: Settings | None = None) -> HybridRetriever:
+    global _default_retriever
+    if _default_retriever is None:
+        _default_retriever = HybridRetriever(settings)
+        _default_retriever.ingest()
+    return _default_retriever

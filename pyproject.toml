@@ -1,0 +1,58 @@
+[project]
+name = "herbal-medicine"
+version = "0.1.0"
+description = "中草药安全用药助手 - 药理科普、配伍禁忌、特殊人群用药建议"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    # LangChain 1.x / LangGraph 1.x
+    "langchain>=1.3.0",
+    "langgraph>=1.0.0",
+    "langchain-core>=1.0.0",
+    "langchain-community>=0.4.0",
+    # Vector store
+    "qdrant-client>=1.16.0",
+    "langchain-qdrant>=1.1.0",
+    # Embeddings (BGE-M3 multilingual; 1024-dim)
+    "sentence-transformers>=3.0.0",
+    # Hybrid search
+    "rank-bm25>=0.2.2",
+    "jieba>=0.42.1",
+    # LLM providers (国产模型)
+    "langchain-openai>=0.3.0",   # DeepSeek/Qwen/GLM 均兼容 OpenAI 协议
+    # Utilities
+    "pydantic>=2.7.0",
+    "pydantic-settings>=2.3.0",
+    "python-dotenv>=1.0.1",
+    "rich>=13.7.0",
+    "typer>=0.12.0",
+    "httpx>=0.27.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.23.0",
+    "ruff>=0.5.0",
+]
+
+[project.scripts]
+herbal = "herbal.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/herbal"]
+# 让 import 路径是 'herbal'(而不是 'src.herbal')
+[tool.hatch.build.targets.wheel.sources]
+"herbal" = "src/herbal"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
