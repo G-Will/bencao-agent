@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -18,11 +19,74 @@ if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
 
+def _setup_env() -> None:
+    """启动时设置网络环境,避免 SSL/网络错误."""
+    # 1) 默认走镜像(用户可显式覆盖)
+    os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
+    # 2) torch 线程
+    os.environ.setdefault("OMP_NUM_THREADS", "1")
+    os.environ.setdefault("MKL_NUM_THREADS", "1")
+    # 3) 启动时清理 Qdrant embedded 的 stale lock
+    #    (前一个进程异常退出,锁文件残留)
+    _try_clear_qdrant_lock()
+
+
+def _try_clear_qdrant_lock() -> None:
+    """尝试清理 Qdrant embedded 残留的 .lock 文件(若 lock 是 stale)."""
+    try:
+        from herbal.config import get_settings
+        from pathlib import Path
+        s = get_settings()
+        if not s.qdrant_location:
+            return
+        path = Path(s.qdrant_location).expanduser()
+        lock = path / ".lock"
+        if not lock.exists():
+            return
+        # 用 lsof 看是否真有进程在用
+        import subprocess
+        out = subprocess.run(
+            ["lsof", str(lock)],
+            capture_output=True, text=True, timeout=2,
+        )
+        if not out.stdout.strip():
+            sys.stderr.write(f"🧹 清理 Qdrant 残留锁: {lock}\n")
+            sys.stderr.flush()
+            lock.unlink()
+    except Exception as e:
+        # 清理失败不阻塞启动
+        sys.stderr.write(f"(stale lock 清理跳过:{e})\n")
+        sys.stderr.flush()
+
+
+_setup_env()
+
+
+def _is_fully_cached() -> bool:
+    """检查默认 Embedding 模型是否已完整下载."""
+    try:
+        from herbal.config import get_settings
+        from huggingface_hub import try_to_load_from_cache
+        model = get_settings().embedding_model
+        for fn in ("config.json", "modules.json"):
+            p = try_to_load_from_cache(model, fn)
+            if not p or not os.path.exists(p):
+                return False
+        return True
+    except Exception:
+        return False
+
+
 def _preload() -> None:
     """预热 retriever + chat model,避免首问卡住."""
     import time
     import io
     import contextlib
+
+    # 模型已下完 → 提前切 offline,防止 sentence-transformers 启动时发 HEAD
+    if _is_fully_cached():
+        os.environ["HF_HUB_OFFLINE"] = "1"
+        os.environ["TRANSFORMERS_OFFLINE"] = "1"
 
     sys.stderr.write("🔧 加载知识库索引(首次较慢,后续秒回)...\n")
     sys.stderr.flush()
@@ -48,6 +112,12 @@ def cmd_ingest(args: argparse.Namespace) -> int:
 
 
 def cmd_ask(args: argparse.Namespace) -> int:
+    # ask 模式也走 _preload,避免首次 SSL 错误
+    try:
+        _preload()
+    except Exception as e:
+        sys.stderr.write(f"⚠️  索引预热失败:{e}\n")
+        sys.stderr.flush()
     from herbal.agent.graph import run
     result = run(args.question)
     print(result.get("final_response", ""))
