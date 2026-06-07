@@ -2,6 +2,10 @@
 
 > ⚠️ **本项目仅用于药理科普与安全用药学习,不可作为诊疗依据。任何用药决策请咨询执业中医师/中药师。**
 
+![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/License-CC%20BY--NC--SA%204.0-lightgrey.svg)
+![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-blue.svg)
+![LangGraph 1.0](https://img.shields.io/badge/LangGraph-1.0-orange.svg)
+
 一个基于 **LangGraph 1.0 + LangChain 1.0** 的中草药 RAG Agent,提供:
 
 - 📚 **药理科普** —— 单味药/方剂的性味归经、功效主治、用法用量
@@ -9,9 +13,27 @@
 - 🩺 **病证科普** —— 常见病证在中医上的一般认识(不替代面诊)
 - 🚫 **安全护栏** —— 毒剧药/开方请求/自述病证 多层拦截
 
+---
+
+## 目录
+
+- [核心特性](#-核心特性)
+- [快速开始](#-快速开始)
+- [CLI 命令参考](#-cli-命令参考)
+- [架构](#-架构)
+- [测试](#-测试)
+- [项目结构](#-项目结构)
+- [故障排查](#-故障排查)
+- [安全声明](#-安全声明)
+- [参考资料](#-参考资料)
+- [后续可扩展](#-后续可扩展)
+- [License](#-license)
+
+---
+
 ## 🎯 核心特性
 
-### 1. 多层安全护栏(Guar drail)
+### 1. 多层安全护栏 (Guardrail)
 
 **绝不**会做的事:
 - ❌ 给出毒剧药(附子、关木通、雷公藤等)的剂量或自服建议
@@ -25,52 +47,106 @@
 - ✅ 自述病证时引导就医
 - ✅ 在回答末尾追加"就医引导"安全尾巴
 
+**纵深防御四道闸**:Guardrail 前置拦截 → Route 提取 mentioned_herbs → Retrieve 阶段自检禁忌 → Post-check 最后兜底;任一被绕过不影响整体。
+
 ### 2. 混合检索
 
-- **BM25**(rank-bm25 + jieba) —— 精确匹配药名/方名
-- **Dense**(BAAI/bge-m3,1024 维多语言) —— 语义检索
+- **BM25**(`rank-bm25` + `jieba`,内置中医药专有词词典) —— 精确匹配药名/方名
+- **Dense**(`sentence-transformers`,默认 `BAAI/bge-small-zh-v1.5` 512 维;可选 `BAAI/bge-m3` 1024 维多语言) —— 语义检索
 - **RRF 融合** —— 兼顾两条通路
 - **元数据过滤** —— 按 `type`(herb/formula/contrain/condition/concept)与 `herb` 名
 
 ### 3. 结构化规则引擎
 
 内嵌:
-- 18 条**十八反**配对(半蒌贝蔹及攻乌 / 藻戟遂芫俱战草 / 诸参辛芍叛藜芦)
-- 8 条**十九畏**配对
-- 妊娠禁用/慎用(分别列出具体药材)
-- 老人/儿童/哺乳期 慎用清单
+- **23 条十八反**配对(以单个药对计,覆盖歌诀中所有药材组合:半/蒌/贝/蔹/及 反 乌头类,藻/戟/遂/芫 反 甘草,诸参/辛/芍 反 藜芦)
+- **8 条十九畏**配对(硫黄-朴硝、巴豆-牵牛、丁香-郁金、川乌-犀角、牙硝-三棱、官桂-石脂、人参-五灵脂、水银-砒霜)
+- **妊娠禁忌**:17 条禁用 + 17 条慎用
+- **特殊人群**:老人 7 / 儿童 7 / 哺乳期 5
 
 每次 LLM 回复前,系统自动用规则引擎检查用户提到的药材,触发时强制注入警示。
+禁忌规则不写进 prompt —— **直接代码检查**,不被 LLM 自由发挥绕过。
+
+### 4. 毒剧药黑名单
+
+按四类划分,共 **42 项**:
+- **马兜铃酸类** (6):关木通、广防己、青木香、天仙藤、马兜铃、细辛
+- **乌头碱类** (8):附子、川乌、草乌、天雄、乌头、附片、盐附子、黑顺片
+- **剧毒类** (21):雷公藤、砒霜、雄黄、朱砂、斑蝥、蟾酥、巴豆、芫花、甘遂、大戟、洋金花、雪上一枝蒿…
+- **生品类** (7):生半夏、生南星、生附子、生川乌、生草乌、生白附子、生天南星
+
+出现黑名单中的药材 → **直接阻断**,绝不给出剂量或自服建议。
+
+---
 
 ## 🚀 快速开始
 
-### 1. 安装依赖
+### 0. 前置依赖
+
+- **Python ≥ 3.12**(本项目用 `pyproject.toml` 锁定)
+- **uv**(推荐)或 pip
+- 可选:Docker(若要走 Qdrant 服务模式)
 
 ```bash
-# 装 uv(如未装):brew install uv
-uv sync
+# 装 uv(如未装)
+brew install uv
+# 或:curl -LsSf https://astral.sh/uv/install.sh | sh
+```
+
+### 1. 克隆与安装
+
+```bash
+git clone <repo-url> herbal-medicine
+cd herbal-medicine
+uv sync                       # 安装运行依赖
+uv sync --extra dev           # 如要跑测试,加上 dev extras
 ```
 
 ### 2. 配置环境变量
 
 ```bash
 cp .env.example .env
-# 编辑 .env,填入 LLM API key(任选一个兼容 OpenAI 协议的端点)
+# 编辑 .env,填入 LLM API key
 ```
 
-`.env` 默认指向 **DeepSeek**(`https://api.deepseek.com`),亦可改为:
-- **Qwen DashScope**:`https://dashscope.aliyuncs.com/compatible-mode/v1`
-- **GLM 智谱**:`https://open.bigmodel.cn/api/paas/v4/`
-- **OpenAI**:`https://api.openai.com/v1/`
+`.env` 默认指向 **DeepSeek**(`https://api.deepseek.com`),`.env.example` 已列出 5 个可选项,任选其一填入 key:
+
+| 提供方 | BASE_URL | 推荐模型 | 备注 |
+|---|---|---|---|
+| **DeepSeek** | `https://api.deepseek.com` | `deepseek-chat` | 中文理解强,价格低(默认) |
+| **Qwen DashScope** | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen-plus` | 阿里通义千问 |
+| **GLM 智谱** | `https://open.bigmodel.cn/api/paas/v4/` | `glm-4-plus` | 智谱 |
+| **OpenAI** | `https://api.openai.com/v1/` | `gpt-4o-mini` | 海外 |
+| **MiniMax** | `https://api.minimaxi.com/v1` | `minimax/MiniMax-M3` | 见下方陷阱 ❶ |
+
+> ❶ **MiniMax 陷阱**:必须是 `api.minimaxi.com`(API 域名)。如果误用 `platform.minimaxi.com`(营销站),会返回 HTML 并报 `NotFoundError`。
+
+**Embedding 模型**(`.env` 中的 `EMBEDDING_MODEL`):
+
+| 模型 | 维度 | 体积 | 首次下载 | 适用 |
+|---|---|---|---|---|
+| `BAAI/bge-small-zh-v1.5` | 512 | ~100 MB | ~1 min | **默认**,CPU 够用,中文好 |
+| `BAAI/bge-m3` | 1024 | ~2.3 GB | ~10 min | 多语言,语义更强,需更多内存 |
+
+`EMBEDDING_DEVICE` 可填 `cpu` / `cuda` / `mps`(Apple Silicon 加速)。
 
 ### 3. 启动 Qdrant(任选其一)
 
 **方式 A:本地 embedded(推荐,零依赖)** —— 默认配置,数据存到 `./.qdrant_data/`
 
-**方式 B:Docker 起 Qdrant 服务** —— 修改 `.env`:
 ```bash
-# 注释掉 QDRANT_LOCATION
-# QDRANT_URL=http://localhost:6333
+# .env 中:
+QDRANT_LOCATION=./.qdrant_data
+QDRANT_COLLECTION=herbal_kb
+```
+
+**方式 B:Docker 起 Qdrant 服务**
+
+```bash
+# .env 中:注释掉 QDRANT_LOCATION,启用 QDRANT_URL
+# QDRANT_LOCATION=./.qdrant_data
+QDRANT_URL=http://localhost:6333
+
 docker run -d -p 6333:6333 qdrant/qdrant
 ```
 
@@ -78,22 +154,47 @@ docker run -d -p 6333:6333 qdrant/qdrant
 
 ```bash
 uv run herbal ingest
+# 强制重建:uv run herbal ingest --force
 ```
 
-种子数据含 **32 条**知识:17 herb / 6 formula / 3 contrain / 4 condition / 2 concept。
+种子数据共 **33 条**:18 herb / 6 formula / 3 contrain / 4 condition / 2 concept。
+首次会同时触发 embedding 模型下载,看到 `🔧 加载知识库索引(首次较慢...)` 是正常的。
 
 ### 5. 启动 CLI
 
 ```bash
-# 交互式
+# 交互式(支持 ↑↓ 历史 / ←→ 光标,历史存到 ~/.herbal_history)
 uv run herbal chat
 
 # 单次提问
 uv run herbal ask "什么是归脾汤?"
 uv run herbal ask "半夏和附子能一起用吗?"
+
+# 调试模式:打印 query_type / mentioned_herbs / triggered_contrains
+uv run herbal ask "附子怎么吃?" --debug
 ```
 
-## 🏗️ 架构
+> CLI 带流式输出 + 阶段文案("安全检查中 → 分析查询意图 → 检索知识库 → 生成回答 → 最终检查") + 转圈 spinner,首 token 到达时自动续行。
+
+---
+
+## 🛠 CLI 命令参考
+
+```
+herbal
+├── ingest [--force]      构建/重建知识库索引(首次或换数据后)
+├── ask <question> [--debug]   单次提问(--debug 打印中间状态)
+└── chat                  交互式对话(q / quit / exit / 退出 结束;Ctrl+C 中断)
+```
+
+所有命令启动时都会:
+- 自动清理 Qdrant 残留的 `.lock` 文件(若上一次崩溃)
+- 检测 embedding 模型是否已完整下载,已下载则切到离线模式
+- 预热 retriever(把 Qdrant client 拉起,索引准备好)
+
+---
+
+## 🏗 架构
 
 ```
                  ┌─────────────┐
@@ -107,12 +208,12 @@ uv run herbal ask "半夏和附子能一起用吗?"
                        ▼
               ┌──────────────────┐
               │  2. Route        │  query_type: herb/formula/contrain/condition/general
-              │                  │  提取 mentioned_herbs
+              │                  │  提取 mentioned_herbs(全量 herb 列表精确匹配)
               └────────┬─────────┘
                        ▼
               ┌──────────────────┐
               │  3. Retrieve     │  BM25 + Dense → RRF 融合
-              │   + 自检禁忌     │  规则引擎检查 mentioned_herbs
+              │   + 自检禁忌     │  ContrainEngine.check_pairs(mentioned_herbs)
               └────────┬─────────┘
                        ▼
               ┌──────────────────┐
@@ -126,65 +227,142 @@ uv run herbal ask "半夏和附子能一起用吗?"
               └────────┬─────────┘
                        ▼
                  ┌─────────────┐
-                 │ User Output │
+                 │ User Output │  ← 流式输出,首 token 到时清 spinner
                  └─────────────┘
 ```
 
-详见 [docs/architecture.md](docs/architecture.md)。
+每一节点都是 `AgentState`(`TypedDict`)的字典变换,遵循 LangGraph 1.x 模式。详见 [docs/architecture.md](docs/architecture.md)。
+
+**Document 结构**:
+
+```python
+Document(
+    page_content="...",
+    metadata={
+        "id": "herb-fuzi",
+        "type": "herb",   # herb | formula | contrain | condition | concept
+        "herb": "附子",
+        "tags": "回阳救逆,补火助阳,散寒止痛,有毒",
+        "source": "《中国药典》2020 / 《中药学》",
+    },
+)
+```
+
+---
 
 ## 🧪 测试
 
 ```bash
 uv run --extra dev pytest
+# 跑特定文件:uv run --extra dev pytest tests/test_contrains.py -v
+# 看覆盖率:uv run --extra dev pytest --cov=herbal
 ```
 
-**77 项测试** 覆盖:
-- 19 种毒剧药 100% 命中
-- 18 条十八反 + 8 条十九畏 配伍检查
-- 妊娠/老人/儿童/哺乳 特殊人群
-- Guardrail 入口优先级
-- 种子数据完整性
+**77 项测试**,覆盖:
+- 19 种代表性毒剧药在 `parametrize` 测试中 100% 命中
+- 23 条十八反 + 8 条十九畏 配伍检查
+- 妊娠禁用/慎用 + 老人/儿童/哺乳 特殊人群
+- Guardrail 三层入口优先级
+- 种子数据完整性(structure / content / format)
+
+`pytest-asyncio` 用 `asyncio_mode = "auto"`,无需手动 mark。
+
+---
 
 ## 📁 项目结构
 
 ```
 herbal-medicine/
-├── data/                           # 外部数据
+├── data/                           # 外部数据(预留)
 ├── src/herbal/
-│   ├── config.py                   # 配置(.env)
-│   ├── cli.py                      # CLI 入口
+│   ├── config.py                   # 配置(.env via pydantic-settings)
+│   ├── cli.py                      # CLI 入口(argparse + prompt-toolkit)
+│   ├── cli_loading.py              # 阶段 spinner(unicode 动画)
 │   ├── guardrails/                 # 安全护栏
-│   │   ├── toxic.py                # 毒剧药黑名单
+│   │   ├── toxic.py                # 毒剧药黑名单(42 项,分四类)
 │   │   ├── diagnosis.py            # 开方/自述病证识别
-│   │   ├── contrains.py            # 十八反/十九畏/妊娠规则
-│   │   └── pipeline.py             # Guardrail 入口
+│   │   ├── contrains.py            # 十八反(23) / 十九畏(8) / 妊娠 / 特殊人群
+│   │   └── pipeline.py             # Guardrail 入口(三层串联)
 │   ├── knowledge/                  # 知识库
-│   │   ├── seed.py                 # 32 条种子数据
+│   │   ├── seed.py                 # 33 条种子数据
 │   │   └── loader.py               # 转 LangChain Document
 │   ├── retrieval/                  # 检索
-│   │   ├── bm25.py                 # BM25 + jieba
-│   │   ├── qdrant_client.py        # Qdrant 工厂
-│   │   └── hybrid.py               # 混合 + RRF
+│   │   ├── bm25.py                 # BM25 + jieba + 中医药词词典
+│   │   ├── qdrant_client.py        # Qdrant 工厂(embedded / server)
+│   │   └── hybrid.py               # 混合 + RRF 融合
 │   ├── llm/                        # 模型
-│   │   ├── chat.py                 # DeepSeek/Qwen 统一入口
-│   │   └── embeddings.py           # BGE-M3
+│   │   ├── chat.py                 # DeepSeek/Qwen/GLM/OpenAI/MiniMax 统一入口(OpenAI 协议)
+│   │   └── embeddings.py           # BGE 加载 + 离线缓存检测
 │   └── agent/                      # Agent
-│       ├── state.py                # AgentState
-│       ├── graph.py                # 状态机编排
+│       ├── state.py                # AgentState(TypedDict)
+│       ├── graph.py                # LangGraph 状态机编排
 │       └── nodes/
-│           ├── guardrail.py
-│           ├── route.py
-│           ├── retrieve.py
-│           ├── generate.py
-│           └── post_check.py
-└── tests/                          # 回归测试
+│           ├── guardrail.py        # 调用 guardrails.pipeline
+│           ├── route.py            # 规则路由(query_type + mentioned_herbs)
+│           ├── retrieve.py         # HybridRetriever.search
+│           ├── generate.py         # LLM 综合 + 阶段回调
+│           └── post_check.py       # 毒剧药再扫 + 安全尾巴
+├── docs/
+│   └── architecture.md             # 架构详解
+└── tests/                          # 回归测试(4 文件 / 77 用例)
 ```
+
+---
+
+## 🔧 故障排查
+
+### 首次启动很慢 / 卡在"加载知识库索引"
+
+正常 —— 第一次会从 HuggingFace 下载 embedding 模型。
+- `bge-small-zh-v1.5` 约 100 MB,1 分钟左右
+- `bge-m3` 约 2.3 GB,10 分钟左右
+
+如果网络受限,在 `.env` 中加:
+```bash
+HF_ENDPOINT=https://hf-mirror.com
+```
+
+### `Qdrant 残留锁` 警告
+
+上一次进程崩溃可能留下 `.qdrant_data/.lock`。
+**本项目启动时自动检测并清理**(`cli._try_clear_qdrant_lock`),如需手动清:
+```bash
+lsof .qdrant_data/.lock   # 确认没有进程占用
+rm -f .qdrant_data/.lock
+```
+
+### MiniMax 报 `NotFoundError` / 返回 HTML
+
+误用了营销站域名。`.env` 必须是:
+```bash
+LLM_BASE_URL=https://api.minimaxi.com/v1
+```
+**不要**用 `platform.minimaxi.com`(那是营销站,会返回 HTML)。
+
+### LLM 调用失败 / 401 / 超时
+
+1. 检查 `.env` 中 `LLM_API_KEY` 是否有值(不要保留 `sk-your-xxx` 占位符)
+2. 切换到不同 provider 验证(比如 DeepSeek → Qwen)
+3. `LOG_LEVEL=DEBUG` 看更详细的栈
+
+### `ModuleNotFoundError: herbal`
+
+`src` 没在 `sys.path` 上。请用 `uv run` 启动(它会自动配置),不要直接 `python cli.py`。
+或者 `pip install -e .` 让 `herbal` 包可被 import。
+
+### 中文乱码 / 终端不显示 spinner
+
+`cli_loading.py` 用的是 unicode 块字符。请确保:
+- macOS Terminal / iTerm2 默认 UTF-8
+- Windows 用 Windows Terminal + `chcp 65001`
+
+---
 
 ## 🔒 安全声明
 
 本项目内嵌:
-- **毒剧药黑名单**(马兜铃酸类、附子、雷公藤、生半夏等) → 强制拦截
-- **十八反/十九畏规则引擎** → 配伍硬约束
+- **毒剧药黑名单**(马兜铃酸类、附子类、生品类、剧毒类,共 42 项) → 强制拦截
+- **十八反(23) / 十九畏(8) 规则引擎** → 配伍硬约束
 - **妊娠/特殊人群规则库** → 个体化提醒
 - **后置校验** → 拦截 LLM 自由发挥的违规输出
 
@@ -193,7 +371,22 @@ herbal-medicine/
 - 不能替代执业中医师/中药师的当面辨证
 - 用户请始终在医师指导下用药
 
-## 🛣️ 后续可扩展
+**本项目作者不为任何因使用本项目产生的医疗决策负责。**
+
+---
+
+## 📚 参考资料
+
+- 《中华人民共和国药典》(2020 版)
+- 《中国药典临床用药须知》(中药饮片卷)
+- 国家药品监督管理局公告(马兜铃酸、关木通、广防己等)
+- 中医药高等教育规划教材《中药学》
+- 十八反歌诀:"本草明言十八反,半蒌贝蔹及攻乌,藻戟遂芫俱战草,诸参辛芍叛藜芦"
+- 十九畏歌诀:"硫黄畏朴硝,水银畏砒霜,狼毒畏密陀僧,巴豆畏牵牛,丁香畏郁金,川乌/草乌畏犀角,牙硝畏三棱,官桂畏石脂,人参畏五灵脂"
+
+---
+
+## 🛣 后续可扩展
 
 - [ ] 知识库更新机制(支持 CSV/Excel 批量导入)
 - [ ] 长期记忆(用户偏好的证型、过敏史)
@@ -203,6 +396,34 @@ herbal-medicine/
 - [ ] 离线检测(本地 LLM 替换 DeepSeek)
 - [ ] 副作用/不良反应 专项模块
 
+---
+
 ## 📜 License
 
-仅供学习与研究使用。**严禁**用于任何商业医疗行为。
+本项目以 **Creative Commons Attribution-NonCommercial-ShareAlike 4.0 (CC BY-NC-SA 4.0)** 协议授权。完整条款见 [LICENSE](LICENSE),法律全文: <https://creativecommons.org/licenses/by-nc-sa/4.0/legalcode.txt>。
+
+> ⚠️ **本项目仅供学习与研究使用。** 任何诊疗决策请咨询执业中医师/中药师,不要把本项目的输出当作医疗建议。
+
+### 中文简要(非法律文本,以 LICENSE 英文版为准)
+
+**定位**:学习与研究用途。
+
+**你可以**:
+- ✅ 阅读代码、跑 demo、做实验
+- ✅ 为了学习目的而修改、再分发(需保留署名)
+- ✅ 基于本项目做学习用的衍生作品(也必须用本协议)
+
+**你不能**:
+- ❌ 商用 —— 不得用于任何商业目的(包括但不限于售卖、嵌入商业产品、提供付费服务)
+- ❌ 删掉原作者署名
+- ❌ 用比本项目更宽松的协议再分发衍生作品
+
+**不提供**:
+- ❌ 任何担保 —— 软件"按原样"提供
+- ❌ 作者对使用本软件造成的任何损失负责
+
+### 医疗安全提示(非 License 条款)
+
+- 本项目是**科普/学习工具**,不能替代执业中医师/中药师的当面辨证
+- 规则库基于《中国药典》《中药学》公开资料,可能存在版本差异
+- 任何用药决策请咨询执业医师
