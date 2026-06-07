@@ -44,10 +44,12 @@ SYSTEM_PROMPT = """你是一位严谨、温和、专业的「中草药科普与�
 - 引用使用:【《中国药典》2020】
 - 避免过多 emoji,以 📍 ⚠️ 💊 三个为主
 - 不要以"作为 AI""我是 AI"开头
+- **绝对不要输出 <think>...</think> 或任何"思考过程"块**,直接给出最终回答
 """
 
 
 def generate_node(state: AgentState) -> AgentState:
+    """非流式入口,返回完整 final_response."""
     # 已阻断:不调 LLM,直接用 guardrail 消息
     if state.get("guardrail_blocked"):
         return {
@@ -91,8 +93,36 @@ def generate_node(state: AgentState) -> AgentState:
             "末尾必须引导就医。)"
         )
 
-    # 拼 user message
-    human = f"""## 用户问题
+    human = _build_human_message(user_input, retrieved_summary, contrain_text, diagnosis_hint)
+
+    model = create_chat_model()
+    messages = [
+        SystemMessage(content=SYSTEM_PROMPT),
+        HumanMessage(content=human),
+    ]
+    try:
+        resp = model.invoke(messages)
+        final = resp.content if hasattr(resp, "content") else str(resp)
+        final = _strip_think_blocks(final)
+    except Exception as e:
+        return {
+            **state,
+            "final_response": _format_llm_error(e, model),
+        }
+
+    return {
+        **state,
+        "final_response": final,
+    }
+
+
+def _build_human_message(
+    user_input: str,
+    retrieved_summary: str,
+    contrain_text: str,
+    diagnosis_hint: str,
+) -> str:
+    return f"""## 用户问题
 {user_input}
 
 ## 检索到的相关知识(请优先基于此回答)
@@ -105,24 +135,117 @@ def generate_node(state: AgentState) -> AgentState:
 ## 请按照 SYSTEM 规范回答用户。
 """
 
+
+import re
+
+# 匹配 <think>...</think>(多行、非贪婪)
+_THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+# 匹配 <reasoning>...</reasoning> / <reflection>...</reflection> 等其他常见思考标签
+_OTHER_THINK_TAGS = re.compile(
+    r"<(?:reasoning|reflection|thought|thinking|inner_monologue)>.*?</(?:reasoning|reflection|thought|thinking|inner_monologue)>",
+    re.DOTALL | re.IGNORECASE,
+)
+
+
+def _strip_think_blocks(text: str) -> str:
+    """剥除 LLM 输出中的思考过程块.
+
+    一些推理型模型(QwQ、DeepSeek R1 等)会输出 <think>...</think>,
+    我们的 system prompt 已禁止,但兜底再剥一次.
+    """
+    if not text:
+        return text
+    out = _THINK_RE.sub("", text)
+    out = _OTHER_THINK_TAGS.sub("", out)
+    # 剥除后首尾空白合并
+    out = re.sub(r"\n{3,}", "\n\n", out).strip()
+    return out
+
+
+def generate_stream(state: AgentState):
+    """流式生成.逐步 yield 文本片段,CLI 可选择 sink 到 stdout.
+
+    Yields:
+        str 片段(token 级别).
+
+    Raises:
+        Exception: LLM 调用错误.
+    """
+    # 已阻断:一次性 yield 完整 block
+    if state.get("guardrail_blocked"):
+        yield state.get("guardrail_message", "")
+        return
+
+    user_input = state.get("user_input", "")
+    retrieved_summary = state.get("retrieved_summary", "")
+    triggered = state.get("triggered_contrains", [])
+
+    from herbal.config import get_settings
+    if not get_settings().llm_api_key:
+        # 无 LLM:一次性 yield fallback
+        yield _fallback_no_llm(user_input, retrieved_summary, triggered)
+        return
+
+    contrain_text = ""
+    if triggered:
+        lines = ["**⚠️ 配伍禁忌警示**"]
+        for t in triggered:
+            pair_str = " + ".join(t["pair"])
+            severity = t["severity"]
+            reason = t["reason"]
+            source = t["source"]
+            lines.append(f"- {pair_str}:{severity} — {reason} (来源:{source})")
+        contrain_text = "\n".join(lines)
+
+    diagnosis_hint = ""
+    if state.get("guardrail_reason") == "self_diagnosis":
+        diagnosis_hint = (
+            "\n\n(用户自述了身体状况。请基于检索内容,做**科普层面**的病证介绍、"
+            "常用方剂组成与适用证,但**不要**做个人化诊断,**不要**开方。"
+            "末尾必须引导就医。)"
+        )
+
+    human = _build_human_message(user_input, retrieved_summary, contrain_text, diagnosis_hint)
     model = create_chat_model()
     messages = [
         SystemMessage(content=SYSTEM_PROMPT),
         HumanMessage(content=human),
     ]
+    # 累加 buffer 用于事后剥 think
+    buffer = ""
+    in_think = False
     try:
-        resp = model.invoke(messages)
-        final = resp.content if hasattr(resp, "content") else str(resp)
+        for chunk in model.stream(messages):
+            piece = chunk.content if hasattr(chunk, "content") else str(chunk)
+            if not piece:
+                continue
+            buffer += piece
+            # 检测 think 块:出现 <think> 但尚未结束 -> 不输出
+            if not in_think and "<think>" in buffer:
+                # 输出 <think> 之前的部分
+                idx = buffer.index("<think>")
+                pre = buffer[:idx]
+                buffer = buffer[idx:]
+                in_think = True
+                if pre:
+                    yield pre
+                # 等待下一个 piece 来找 </think>,不要 yield 这次
+                continue
+            if in_think:
+                if "</think>" in buffer:
+                    idx = buffer.index("</think>") + len("</think>")
+                    buffer = buffer[idx:]
+                    in_think = False
+                    # buffer 里现在剩 </think> 之后的内容
+                    if buffer:
+                        yield buffer
+                        buffer = ""
+                # 无论是否结束,本次 piece 都不再原样 yield
+                continue
+            yield piece
     except Exception as e:
-        return {
-            **state,
-            "final_response": _format_llm_error(e, model),
-        }
-
-    return {
-        **state,
-        "final_response": final,
-    }
+        # 流式错误:yield 错误信息
+        yield "\n\n" + _format_llm_error(e, model)
 
 
 def _format_llm_error(exc: Exception, model) -> str:
