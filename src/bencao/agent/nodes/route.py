@@ -7,8 +7,8 @@ from __future__ import annotations
 
 import re
 
-from herbal.agent.state import AgentState
-from herbal.knowledge.seed import SEED
+from bencao.agent.state import AgentState
+from bencao.knowledge.seed import SEED
 
 # 全部 herb 名(供"提及了哪些药"提取)
 ALL_HERB_NAMES: list[str] = sorted(

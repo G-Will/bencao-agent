@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from herbal.guardrails.pipeline import run_guardrail
+from bencao.guardrails.pipeline import run_guardrail
 
 
 class TestGuardrail:

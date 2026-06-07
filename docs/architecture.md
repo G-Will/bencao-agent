@@ -76,7 +76,7 @@ Document(
 
 ### 3.2 Qdrant collection
 
-- name: `herbal_kb`
+- name: `bencao_kb`
 - vector size: 1024
 - distance: Cosine
 - payload index: `type` / `herb`

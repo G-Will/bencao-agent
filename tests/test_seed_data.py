@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from herbal.knowledge.loader import load_seed_documents
-from herbal.knowledge.seed import SEED
+from bencao.knowledge.loader import load_seed_documents
+from bencao.knowledge.seed import SEED
 
 
 class TestSeedData:

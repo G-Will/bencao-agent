@@ -25,7 +25,7 @@ if not os.environ.get("HF_ENDPOINT"):
 from langchain_core.embeddings import Embeddings
 from sentence_transformers import SentenceTransformer
 
-from herbal.config import Settings, get_settings
+from bencao.config import Settings, get_settings
 
 
 def _is_model_cached(model_name: str) -> bool:

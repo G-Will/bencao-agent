@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from herbal.guardrails.contrains import ContrainEngine, Severity, get_contrain_engine
+from bencao.guardrails.contrains import ContrainEngine, Severity, get_contrain_engine
 
 
 class TestEighteenAntagonisms:

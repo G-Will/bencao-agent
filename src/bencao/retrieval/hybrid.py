@@ -18,11 +18,11 @@ from langchain_core.documents import Document
 from langchain_qdrant import QdrantVectorStore, RetrievalMode
 from qdrant_client.http import models as qmodels
 
-from herbal.config import Settings, get_settings
-from herbal.llm.embeddings import get_embeddings
-from herbal.knowledge.loader import load_seed_documents
-from herbal.retrieval.bm25 import BM25Retriever
-from herbal.retrieval.qdrant_client import create_qdrant_client
+from bencao.config import Settings, get_settings
+from bencao.llm.embeddings import get_embeddings
+from bencao.knowledge.loader import load_seed_documents
+from bencao.retrieval.bm25 import BM25Retriever
+from bencao.retrieval.qdrant_client import create_qdrant_client
 
 
 @dataclass

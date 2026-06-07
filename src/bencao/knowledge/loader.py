@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from langchain_core.documents import Document
 
-from herbal.knowledge.seed import SEED
+from bencao.knowledge.seed import SEED
 
 
 def load_seed_documents() -> list[Document]:

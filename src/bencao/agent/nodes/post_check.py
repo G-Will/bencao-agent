@@ -6,9 +6,9 @@ LLM 可能由于 prompt injection 或模型自身问题,在回答中泄露毒药
 
 from __future__ import annotations
 
-from herbal.agent.state import AgentState
-from herbal.guardrails.diagnosis import format_consult_doctor_advice
-from herbal.guardrails.toxic import format_toxic_block, scan_toxic_herbs
+from bencao.agent.state import AgentState
+from bencao.guardrails.diagnosis import format_consult_doctor_advice
+from bencao.guardrails.toxic import format_toxic_block, scan_toxic_herbs
 
 
 POST_CHECK_HEADER = (

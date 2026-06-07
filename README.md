@@ -1,4 +1,4 @@
-# 中草药安全用药助手 (Herbal Medicine Safety Assistant)
+# 中草药安全用药助手 (Bencao Agent — Chinese Herbal Medicine Safety Learning Assistant)
 
 > ⚠️ **本项目仅用于药理科普与安全用药学习,不可作为诊疗依据。任何用药决策请咨询执业中医师/中药师。**
 
@@ -96,8 +96,8 @@ brew install uv
 ### 1. 克隆与安装
 
 ```bash
-git clone <repo-url> herbal-medicine
-cd herbal-medicine
+git clone <repo-url> bencao-agent
+cd bencao-agent
 uv sync                       # 安装运行依赖
 uv sync --extra dev           # 如要跑测试,加上 dev extras
 ```
@@ -137,7 +137,7 @@ cp .env.example .env
 ```bash
 # .env 中:
 QDRANT_LOCATION=./.qdrant_data
-QDRANT_COLLECTION=herbal_kb
+QDRANT_COLLECTION=bencao_kb
 ```
 
 **方式 B:Docker 起 Qdrant 服务**
@@ -153,8 +153,8 @@ docker run -d -p 6333:6333 qdrant/qdrant
 ### 4. 导入种子知识库(首次)
 
 ```bash
-uv run herbal ingest
-# 强制重建:uv run herbal ingest --force
+uv run bencao ingest
+# 强制重建:uv run bencao ingest --force
 ```
 
 种子数据共 **33 条**:18 herb / 6 formula / 3 contrain / 4 condition / 2 concept。
@@ -163,15 +163,15 @@ uv run herbal ingest
 ### 5. 启动 CLI
 
 ```bash
-# 交互式(支持 ↑↓ 历史 / ←→ 光标,历史存到 ~/.herbal_history)
-uv run herbal chat
+# 交互式(支持 ↑↓ 历史 / ←→ 光标,历史存到 ~/.bencao_history)
+uv run bencao chat
 
 # 单次提问
-uv run herbal ask "什么是归脾汤?"
-uv run herbal ask "半夏和附子能一起用吗?"
+uv run bencao ask "什么是归脾汤?"
+uv run bencao ask "半夏和附子能一起用吗?"
 
 # 调试模式:打印 query_type / mentioned_herbs / triggered_contrains
-uv run herbal ask "附子怎么吃?" --debug
+uv run bencao ask "附子怎么吃?" --debug
 ```
 
 > CLI 带流式输出 + 阶段文案("安全检查中 → 分析查询意图 → 检索知识库 → 生成回答 → 最终检查") + 转圈 spinner,首 token 到达时自动续行。
@@ -181,7 +181,7 @@ uv run herbal ask "附子怎么吃?" --debug
 ## 🛠 CLI 命令参考
 
 ```
-herbal
+bencao
 ├── ingest [--force]      构建/重建知识库索引(首次或换数据后)
 ├── ask <question> [--debug]   单次提问(--debug 打印中间状态)
 └── chat                  交互式对话(q / quit / exit / 退出 结束;Ctrl+C 中断)
@@ -255,7 +255,7 @@ Document(
 ```bash
 uv run --extra dev pytest
 # 跑特定文件:uv run --extra dev pytest tests/test_contrains.py -v
-# 看覆盖率:uv run --extra dev pytest --cov=herbal
+# 看覆盖率:uv run --extra dev pytest --cov=bencao
 ```
 
 **77 项测试**,覆盖:
@@ -272,9 +272,9 @@ uv run --extra dev pytest
 ## 📁 项目结构
 
 ```
-herbal-medicine/
+bencao-agent/
 ├── data/                           # 外部数据(预留)
-├── src/herbal/
+├── src/bencao/
 │   ├── config.py                   # 配置(.env via pydantic-settings)
 │   ├── cli.py                      # CLI 入口(argparse + prompt-toolkit)
 │   ├── cli_loading.py              # 阶段 spinner(unicode 动画)
@@ -345,10 +345,10 @@ LLM_BASE_URL=https://api.minimaxi.com/v1
 2. 切换到不同 provider 验证(比如 DeepSeek → Qwen)
 3. `LOG_LEVEL=DEBUG` 看更详细的栈
 
-### `ModuleNotFoundError: herbal`
+### `ModuleNotFoundError: bencao`
 
 `src` 没在 `sys.path` 上。请用 `uv run` 启动(它会自动配置),不要直接 `python cli.py`。
-或者 `pip install -e .` 让 `herbal` 包可被 import。
+或者 `pip install -e .` 让 `bencao` 包可被 import。
 
 ### 中文乱码 / 终端不显示 spinner
 

@@ -15,7 +15,7 @@ from pathlib import Path
 
 from qdrant_client import QdrantClient
 
-from herbal.config import Settings, get_settings
+from bencao.config import Settings, get_settings
 
 
 def _detect_stale_lock(lock_path: Path) -> bool:
@@ -54,17 +54,17 @@ def _format_lock_conflict_error(path: Path) -> str:
         "❌ Qdrant embedded 存储目录被占用\n"
         f"   路径: {path.resolve()}\n"
         "\n"
-        "原因:另一个 herbal 进程正在使用此目录(Qdrant embedded\n"
+        "原因:另一个 bencao 进程正在使用此目录(Qdrant embedded\n"
         "     不支持多进程并发访问)。\n"
         "\n"
         "解决方案(任选其一):\n"
         "\n"
-        "  1️⃣  关闭另一个 herbal 进程\n"
-        "     在另一个终端运行: pkill -f 'uv run herbal'\n"
+        "  1️⃣  关闭另一个 bencao 进程\n"
+        "     在另一个终端运行: pkill -f 'uv run bencao'\n"
         "\n"
         "  2️⃣  使用不同的 QDRANT_LOCATION(多副本并存)\n"
         "     export QDRANT_LOCATION=./.qdrant_data_2\n"
-        "     uv run herbal chat\n"
+        "     uv run bencao chat\n"
         "\n"
         "  3️⃣  切换到 Qdrant server 模式(支持多进程)\n"
         "     docker run -d -p 6333:6333 qdrant/qdrant\n"

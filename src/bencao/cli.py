@@ -1,9 +1,9 @@
 """CLI 入口:交互式对话 + 单次问答
 
 用法:
-  uv run herbal chat                 # 交互式
-  uv run herbal ask "什么是附子?"     # 单次
-  uv run herbal ingest               # 重建知识库
+  uv run bencao chat                 # 交互式
+  uv run bencao ask "什么是附子?"     # 单次
+  uv run bencao ingest               # 重建知识库
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ def _setup_env() -> None:
 def _try_clear_qdrant_lock() -> None:
     """启动时清理 Qdrant embedded 残留的 .lock 文件."""
     try:
-        from herbal.config import get_settings
+        from bencao.config import get_settings
         from pathlib import Path
         s = get_settings()
         if not s.qdrant_location:
@@ -61,7 +61,7 @@ _setup_env()
 def _is_fully_cached() -> bool:
     """检查默认 Embedding 模型是否已完整下载."""
     try:
-        from herbal.config import get_settings
+        from bencao.config import get_settings
         from huggingface_hub import try_to_load_from_cache
         model = get_settings().embedding_model
         for fn in ("config.json", "modules.json"):
@@ -88,7 +88,7 @@ def _preload() -> None:
     t0 = time.time()
 
     with contextlib.redirect_stderr(io.StringIO()):
-        from herbal.retrieval.hybrid import get_retriever
+        from bencao.retrieval.hybrid import get_retriever
         get_retriever()
 
     sys.stderr.write(f"✓ 索引就绪 ({time.time() - t0:.1f}s)\n\n")
@@ -151,7 +151,7 @@ def _print_chunk(piece: str, *, newline: bool = False) -> None:
 def _cleanup() -> None:
     """退出前主动关闭 Qdrant 客户端,避免 __del__ 错误."""
     try:
-        from herbal.retrieval.qdrant_client import _default_client
+        from bencao.retrieval.qdrant_client import _default_client
         if _default_client is not None:
             try:
                 _default_client.close()
@@ -162,8 +162,8 @@ def _cleanup() -> None:
 
 
 def cmd_ingest(args: argparse.Namespace) -> int:
-    from herbal.retrieval.hybrid import HybridRetriever
-    from herbal.config import get_settings
+    from bencao.retrieval.hybrid import HybridRetriever
+    from bencao.config import get_settings
     print("开始构建知识库索引...")
     r = HybridRetriever(get_settings())
     n = r.ingest(force_recreate=args.force)
@@ -177,8 +177,8 @@ def cmd_ask(args: argparse.Namespace) -> int:
     except Exception as e:
         sys.stderr.write(f"⚠️  索引预热失败:{e}\n")
         sys.stderr.flush()
-    from herbal.agent.graph import run_with_state
-    from herbal.cli_loading import Spinner
+    from bencao.agent.graph import run_with_state
+    from bencao.cli_loading import Spinner
 
     # 提问者 icon
     print(f"\n{USER_ICON}（你）: {args.question}")
@@ -233,7 +233,7 @@ def _prompt_input(prompt: str = f"\n{USER_ICON}（你）: ") -> str | None:
         from prompt_toolkit.auto_suggest import AutoSuggestFromHistory
         from pathlib import Path
 
-        history_path = Path.home() / ".herbal_history"
+        history_path = Path.home() / ".bencao_history"
         text = pt_prompt(
             prompt,
             history=FileHistory(str(history_path)),
@@ -253,7 +253,7 @@ def _prompt_input(prompt: str = f"\n{USER_ICON}（你）: ") -> str | None:
 
 
 def cmd_chat(args: argparse.Namespace) -> int:
-    from herbal.cli_loading import Spinner
+    from bencao.cli_loading import Spinner
 
     try:
         _preload()
@@ -285,7 +285,7 @@ def cmd_chat(args: argparse.Namespace) -> int:
                 print("再见。")
                 break
             try:
-                from herbal.agent.graph import run_with_state
+                from bencao.agent.graph import run_with_state
                 spinner = Spinner("思考中")
                 first_token = threading.Event()
                 spinner.start()
@@ -314,7 +314,7 @@ def cmd_chat(args: argparse.Namespace) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        prog="herbal",
+        prog="bencao",
         description="中草药科普与安全用药学习助手",
     )
     sub = parser.add_subparsers(dest="cmd", required=True)

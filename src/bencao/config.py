@@ -32,7 +32,7 @@ class Settings(BaseSettings):
     # Qdrant
     qdrant_url: str = "http://localhost:6333"
     qdrant_api_key: str = ""
-    qdrant_collection: str = "herbal_kb"
+    qdrant_collection: str = "bencao_kb"
     # 设置 QDRANT_LOCATION 走本地 embedded 模式(空字符串走 server 模式)
     qdrant_location: str = "./.qdrant_data"
 

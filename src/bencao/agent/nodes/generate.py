@@ -11,8 +11,8 @@ from __future__ import annotations
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
-from herbal.agent.state import AgentState
-from herbal.llm.chat import create_chat_model
+from bencao.agent.state import AgentState
+from bencao.llm.chat import create_chat_model
 
 
 SYSTEM_PROMPT = """你是一位严谨、温和、专业的「中草药科普与安全用药学习助手」,由执业中医师团队参与设计。
@@ -63,7 +63,7 @@ def generate_node(state: AgentState) -> AgentState:
     qtype = state.get("query_type", "general")
 
     # 无 LLM key 时的降级:直接展示检索内容 + 自检
-    from herbal.config import get_settings
+    from bencao.config import get_settings
     if not get_settings().llm_api_key:
         return {
             **state,
@@ -180,7 +180,7 @@ def generate_stream(state: AgentState):
     retrieved_summary = state.get("retrieved_summary", "")
     triggered = state.get("triggered_contrains", [])
 
-    from herbal.config import get_settings
+    from bencao.config import get_settings
     if not get_settings().llm_api_key:
         # 无 LLM:一次性 yield fallback
         yield _fallback_no_llm(user_input, retrieved_summary, triggered)
@@ -250,7 +250,7 @@ def generate_stream(state: AgentState):
 
 def _format_llm_error(exc: Exception, model) -> str:
     """LLM 调用失败时,生成可操作的错误信息(不暴露堆栈和 HTML 营销页)."""
-    from herbal.config import get_settings
+    from bencao.config import get_settings
     s = get_settings()
 
     # 截断原始错误信息

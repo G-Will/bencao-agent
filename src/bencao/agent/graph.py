@@ -6,12 +6,12 @@ from typing import Callable
 
 from langgraph.graph import END, START, StateGraph
 
-from herbal.agent.nodes.generate import generate_node, generate_stream
-from herbal.agent.nodes.guardrail import guardrail_node
-from herbal.agent.nodes.post_check import post_check_node
-from herbal.agent.nodes.retrieve import retrieve_node
-from herbal.agent.nodes.route import route_node
-from herbal.agent.state import AgentState
+from bencao.agent.nodes.generate import generate_node, generate_stream
+from bencao.agent.nodes.guardrail import guardrail_node
+from bencao.agent.nodes.post_check import post_check_node
+from bencao.agent.nodes.retrieve import retrieve_node
+from bencao.agent.nodes.route import route_node
+from bencao.agent.state import AgentState
 
 
 def build_graph() -> StateGraph:
@@ -84,12 +84,12 @@ def run_with_state(
             on_token(piece)
         state = {**state, "final_response": full}
     else:
-        from herbal.agent.nodes.generate import generate_node
+        from bencao.agent.nodes.generate import generate_node
         state = {**state, **generate_node(state)}
 
     # 3) post_check
     on_phase and on_phase("post_check")
-    from herbal.agent.nodes.post_check import post_check_node
+    from bencao.agent.nodes.post_check import post_check_node
     state = {**state, **post_check_node(state)}
     return state
 
@@ -100,9 +100,9 @@ def _run_until_retrieve(
     on_phase: Callable[[str], None] | None = None,
 ) -> dict:
     """同步跑前 3 个节点: guardrail -> route -> retrieve."""
-    from herbal.agent.nodes.guardrail import guardrail_node
-    from herbal.agent.nodes.route import route_node
-    from herbal.agent.nodes.retrieve import retrieve_node
+    from bencao.agent.nodes.guardrail import guardrail_node
+    from bencao.agent.nodes.route import route_node
+    from bencao.agent.nodes.retrieve import retrieve_node
 
     state: dict = {"user_input": user_input}
     state = {**state, **guardrail_node(state)}
@@ -115,7 +115,7 @@ def _run_until_retrieve(
 
 def _has_llm_key() -> bool:
     try:
-        from herbal.config import get_settings
+        from bencao.config import get_settings
         return bool(get_settings().llm_api_key)
     except Exception:
         return False

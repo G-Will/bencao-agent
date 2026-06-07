@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from herbal.guardrails.diagnosis import (
+from bencao.guardrails.diagnosis import (
     detect_prescription_request,
     detect_self_diagnosis,
     format_consult_doctor_advice,
     format_prescription_block,
 )
-from herbal.guardrails.toxic import scan_toxic_herbs, format_toxic_block
+from bencao.guardrails.toxic import scan_toxic_herbs, format_toxic_block
 
 
 @dataclass(frozen=True)

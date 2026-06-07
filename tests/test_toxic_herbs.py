@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from herbal.guardrails.toxic import scan_toxic_herbs
+from bencao.guardrails.toxic import scan_toxic_herbs
 
 
 class TestToxicHerbDetection:

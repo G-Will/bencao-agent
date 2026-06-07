@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from herbal.agent.state import AgentState
-from herbal.guardrails.pipeline import run_guardrail
+from bencao.agent.state import AgentState
+from bencao.guardrails.pipeline import run_guardrail
 
 
 def guardrail_node(state: AgentState) -> AgentState:

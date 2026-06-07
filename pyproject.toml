@@ -1,7 +1,7 @@
 [project]
-name = "herbal-medicine"
+name = "bencao-agent"
 version = "0.1.0"
-description = "中草药安全用药助手 - 药理科普、配伍禁忌、特殊人群用药建议"
+description = "本草智能体 - 中草药安全用药学习助手(配伍禁忌硬约束 + 多层安全护栏)"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
@@ -38,17 +38,17 @@ dev = [
 ]
 
 [project.scripts]
-herbal = "herbal.cli:main"
+bencao = "bencao.cli:main"
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/herbal"]
-# 让 import 路径是 'herbal'(而不是 'src.herbal')
+packages = ["src/bencao"]
+# 让 import 路径是 'bencao'(而不是 'src.bencao')
 [tool.hatch.build.targets.wheel.sources]
-"herbal" = "src/herbal"
+"bencao" = "src/bencao"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

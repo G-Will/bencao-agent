@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from langchain_openai import ChatOpenAI
 
-from herbal.config import Settings, get_settings
+from bencao.config import Settings, get_settings
 
 
 def create_chat_model(
