@@ -1,10 +1,20 @@
-# 中草药安全用药助手 (Bencao Agent — Chinese Herbal Medicine Safety Learning Assistant)
+<div align="center">
 
-> ⚠️ **本项目仅用于药理科普与安全用药学习,不可作为诊疗依据。任何用药决策请咨询执业中医师/中药师。**
+# 🌿 本草智能体
+
+### Bencao Agent — Chinese Herbal Medicine Safety Learning Assistant
+
+**配伍禁忌硬约束 · 多层安全护栏 · 中文场景**
+
+> 站在《本草纲目》的肩膀上,守住用药安全的底线。
 
 ![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/License-CC%20BY--NC--SA%204.0-lightgrey.svg)
 ![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-blue.svg)
 ![LangGraph 1.0](https://img.shields.io/badge/LangGraph-1.0-orange.svg)
+
+</div>
+
+> ⚠️ **本项目仅用于药理科普与安全用药学习,不可作为诊疗依据。任何用药决策请咨询执业中医师/中药师。**
 
 一个基于 **LangGraph 1.0 + LangChain 1.0** 的中草药 RAG Agent,提供:
 
@@ -12,6 +22,22 @@
 - ⚠️ **配伍禁忌** —— 十八反、十九畏、妊娠/特殊人群禁忌
 - 🩺 **病证科普** —— 常见病证在中医上的一般认识(不替代面诊)
 - 🚫 **安全护栏** —— 毒剧药/开方请求/自述病证 多层拦截
+
+### 看看它在做什么
+
+```text
+$ uv run bencao ask "半夏和附子能一起用吗?"
+
+🙋 (你): 半夏和附子能一起用吗?
+
+   🔍 安全检查中 → 分析查询意图 → 检索知识库 → 生成回答
+
+🤖 半夏与附子属于"十八反"配对,《中国药典》明确列为禁忌。
+  两者同用可能增加毒性,临床上需极其谨慎,普通人不应自行配伍。
+  如有相关用药需求,请咨询执业中医师。
+
+  ── 来源:《中国药典》《中药学》 ──
+```
 
 ---
 
