@@ -122,7 +122,7 @@ brew install uv
 ### 1. 克隆与安装
 
 ```bash
-git clone <repo-url> bencao-agent
+git clone git@github.com:G-Will/bencao-agent.git bencao-agent
 cd bencao-agent
 uv sync                       # 安装运行依赖
 uv sync --extra dev           # 如要跑测试,加上 dev extras
