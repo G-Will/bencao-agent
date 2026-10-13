@@ -183,7 +183,7 @@ uv run bencao ingest
 # 强制重建:uv run bencao ingest --force
 ```
 
-种子数据共 **33 条**:18 herb / 6 formula / 3 contrain / 4 condition / 2 concept。
+种子数据共 **32 条**:17 herb / 6 formula / 3 contrain / 4 condition / 2 concept。
 首次会同时触发 embedding 模型下载,看到 `🔧 加载知识库索引(首次较慢...)` 是正常的。
 
 ### 5. 启动 CLI
@@ -209,14 +209,24 @@ uv run bencao ask "附子怎么吃?" --debug
 ```
 bencao
 ├── ingest [--force]      构建/重建知识库索引(首次或换数据后)
-├── ask <question> [--debug]   单次提问(--debug 打印中间状态)
-└── chat                  交互式对话(q / quit / exit / 退出 结束;Ctrl+C 中断)
+├── ask <question> [--debug] [--show-sources]   单次提问
+│       --debug         打印 query_type / mentioned_herbs / triggered_contrains
+│       --show-sources  同时打印检索到的文档前 200 字(便于核对知识来源)
+├── chat                  交互式对话(支持上下文记忆)
+│       /examples       显示可问示例
+│       /history        显示当前对话上下文
+│       /clear          清空本轮对话上下文(保留历史)
+│       q / quit        退出
+├── status                查看 LLM/Embedding/Qdrant 配置与索引状态(只读,不发网络请求)
+└── doctor                诊断环境:env → embedding → Qdrant → LLM 网络连通性
 ```
 
 所有命令启动时都会:
 - 自动清理 Qdrant 残留的 `.lock` 文件(若上一次崩溃)
 - 检测 embedding 模型是否已完整下载,已下载则切到离线模式
 - 预热 retriever(把 Qdrant client 拉起,索引准备好)
+
+**多轮对话上下文**:`bencao chat` 会在 session 内记住最近 3 轮对话,作为 LLM 上下文提示;不参与检索/安全逻辑。退出时自动清空(不落盘到 `~/.bencao_history`)。可用 `/clear` 显式清空。
 
 ---
 
@@ -284,12 +294,16 @@ uv run --extra dev pytest
 # 看覆盖率:uv run --extra dev pytest --cov=bencao
 ```
 
-**77 项测试**,覆盖:
+**94 项测试**,覆盖:
 - 19 种代表性毒剧药在 `parametrize` 测试中 100% 命中
 - 23 条十八反 + 8 条十九畏 配伍检查
 - 妊娠禁用/慎用 + 老人/儿童/哺乳 特殊人群
 - Guardrail 三层入口优先级
 - 种子数据完整性(structure / content / format)
+- Route 路由节点(query_type 推断 + mentioned_herbs 长名优先去重)
+- Generate 节点(history 多轮上下文提示)
+- Post-check 兜底(毒药覆盖 / 安全尾巴追加)
+- HybridRetriever.ingest 维度不匹配 → 自动重建
 
 `pytest-asyncio` 用 `asyncio_mode = "auto"`,无需手动 mark。
 
@@ -364,6 +378,22 @@ rm -f .qdrant_data/.lock
 LLM_BASE_URL=https://api.minimaxi.com/v1
 ```
 **不要**用 `platform.minimaxi.com`(那是营销站,会返回 HTML)。
+
+### 不知道哪里出问题
+
+直接跑诊断:
+```bash
+uv run bencao doctor
+```
+会逐项检查 .env / API key / embedding 缓存 / Qdrant 索引 / LLM 网络,给出可操作的修复提示。
+
+### 切换 embedding 模型后检索报错
+
+切换 `EMBEDDING_MODEL`(如 `bge-small-zh-v1.5` 512 维 → `bge-m3` 1024 维)后,旧 Qdrant 集合维度不匹配。本项目 `ingest` 会**自动检测并重建**,无需 `bencao ingest --force`。
+若仍遇到问题:
+```bash
+uv run bencao ingest --force
+```
 
 ### LLM 调用失败 / 401 / 超时
 

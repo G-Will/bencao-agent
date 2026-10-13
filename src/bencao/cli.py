@@ -171,6 +171,189 @@ def cmd_ingest(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_status(args: argparse.Namespace) -> int:  # noqa: ARG001
+    """查看索引与配置状态(轻量,只读,不发起 LLM 调用)."""
+    from bencao.config import get_settings
+    from bencao.knowledge.loader import load_seed_documents
+    s = get_settings()
+
+    print("=" * 60)
+    print("📊 本草智能体 · 状态总览")
+    print("=" * 60)
+
+    # 1) LLM
+    print("\n【LLM】")
+    print(f"  provider    : {s.llm_base_url}")
+    print(f"  model       : {s.llm_model}")
+    has_key = bool(s.llm_api_key and not s.llm_api_key.startswith("sk-your"))
+    print(f"  api key     : {'已配置 (' + s.llm_api_key[:6] + '...)' if has_key else '❌ 未配置(LLM_API_KEY 是占位符)'}")
+    print(f"  temperature : {s.llm_temperature}")
+
+    # 2) Embedding
+    print("\n【Embedding】")
+    print(f"  model       : {s.embedding_model}")
+    print(f"  dim(配置)  : {s.embedding_dim}")
+    print(f"  device      : {s.embedding_device}")
+
+    # 3) Qdrant
+    print("\n【Qdrant】")
+    if s.qdrant_location:
+        from pathlib import Path
+        loc = Path(s.qdrant_location).expanduser()
+        print(f"  mode        : embedded")
+        print(f"  location    : {loc}")
+        print(f"  collection  : {s.qdrant_collection}")
+        print(f"  dir exists  : {'是' if loc.exists() else '否'}")
+        # 询问 retriever 索引是否就绪
+        try:
+            from bencao.retrieval.hybrid import get_retriever
+            r = get_retriever()
+            ready = r.is_ready()
+            print(f"  index ready : {'✓ 就绪' if ready else '❌ 未构建(请先跑 bencao ingest)'}")
+            docs = load_seed_documents()
+            print(f"  seed docs   : {len(docs)} 篇")
+            by_type: dict[str, int] = {}
+            for d in docs:
+                t = (d.metadata or {}).get("type", "?")
+                by_type[t] = by_type.get(t, 0) + 1
+            if by_type:
+                print(f"  by type     : {', '.join(f'{k}={v}' for k, v in sorted(by_type.items()))}")
+        except Exception as e:
+            print(f"  index ready : ⚠️  探测失败({type(e).__name__}: {e})")
+    else:
+        print(f"  mode        : server")
+        print(f"  url         : {s.qdrant_url}")
+        print(f"  collection  : {s.qdrant_collection}")
+
+    # 主动关闭 Qdrant 客户端,避免 Python 关闭时的 __del__ ImportError
+    import contextlib
+    with contextlib.redirect_stderr(open(os.devnull, "w")):
+        _cleanup()
+
+    print()
+    return 0
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:  # noqa: ARG001
+    """诊断环境:配置 → 网络 → 知识库 → LLM 连通性(轻量 ping)."""
+    print("=" * 60)
+    print("🩺 本草智能体 · 环境诊断")
+    print("=" * 60)
+
+    from bencao.config import get_settings
+    s = get_settings()
+
+    issues: list[str] = []
+
+    # 1) .env 是否存在
+    import os
+    env_path = os.path.join(os.getcwd(), ".env")
+    print(f"\n[1] .env 文件")
+    if os.path.exists(env_path):
+        print("  ✓ 已存在(.env 会覆盖默认配置)")
+    else:
+        print("  · 未找到 .env(将使用默认配置;若要切换 provider,复制 .env.example 为 .env)")
+
+    # 2) LLM key
+    print(f"\n[2] LLM_API_KEY")
+    if not s.llm_api_key:
+        print("  ❌ 未配置 — 将无法生成自然语言回答(只能展示知识库原始内容)")
+        issues.append("LLM_API_KEY 未配置")
+    elif s.llm_api_key.startswith("sk-your"):
+        print(f"  ❌ 仍是占位符({s.llm_api_key})— 请填写真实 key")
+        issues.append("LLM_API_KEY 是占位符")
+    else:
+        print(f"  ✓ 已配置(前缀 {s.llm_api_key[:6]}...)")
+
+    # 3) LLM URL 合法性(粗判)
+    print(f"\n[3] LLM_BASE_URL")
+    if not s.llm_base_url.startswith(("http://", "https://")):
+        print(f"  ❌ 不是合法 URL: {s.llm_base_url}")
+        issues.append("LLM_BASE_URL 格式错")
+    elif "platform.minimaxi" in s.llm_base_url or "minimaxi.com" in s.llm_base_url and "/v1" not in s.llm_base_url:
+        # 简单提示:MiniMax 必须是 api.minimaxi.com/v1
+        print(f"  ⚠️  URL: {s.llm_base_url}(检查 MiniMax 是否用了营销站)")
+    else:
+        print(f"  ✓ {s.llm_base_url}")
+
+    # 4) Embedding 模型缓存
+    print(f"\n[4] Embedding 模型 {s.embedding_model}")
+    try:
+        from bencao.llm.embeddings import _is_model_cached
+        cached = _is_model_cached(s.embedding_model)
+        print(f"  本地缓存:{'✓ 已有,可离线' if cached else '⚠️  未缓存,首次会下载 ~100MB-2GB'}")
+    except Exception as e:
+        print(f"  探测失败:{type(e).__name__}: {e}")
+
+    # 5) Qdrant 索引
+    print(f"\n[5] Qdrant 索引")
+    try:
+        from bencao.retrieval.hybrid import get_retriever
+        r = get_retriever()
+        if r.is_ready():
+            print(f"  ✓ 就绪(collection={s.qdrant_collection})")
+        else:
+            print(f"  ❌ 未构建 — 请运行 bencao ingest")
+            issues.append("知识库未构建")
+    except Exception as e:
+        err = str(e)
+        if "already accessed" in err or "lock" in err.lower():
+            print(f"  ⚠️  Qdrant lock 冲突 — 另一进程正在使用")
+            issues.append("Qdrant 锁冲突")
+        else:
+            print(f"  ❌ 失败:{type(e).__name__}: {e[:200]}")
+            issues.append(f"Qdrant 初始化失败: {type(e).__name__}")
+
+    # 6) LLM 实际连通性(只 ping 一次)
+    print(f"\n[6] LLM 连通性(轻量)")
+    if not s.llm_api_key or s.llm_api_key.startswith("sk-your"):
+        print("  · 跳过(未配置 key)")
+    else:
+        try:
+            import httpx
+            # OpenAI 兼容:GET /models(一些厂商也支持)
+            with httpx.Client(timeout=8.0) as c:
+                resp = c.get(
+                    s.llm_base_url.rstrip("/") + "/models",
+                    headers={"Authorization": f"Bearer {s.llm_api_key}"},
+                )
+                if resp.status_code == 200:
+                    print(f"  ✓ 200 OK({s.llm_base_url})")
+                elif resp.status_code == 401:
+                    print(f"  ❌ 401 Unauthorized — API key 不正确")
+                    issues.append("LLM 鉴权失败")
+                elif resp.status_code == 404:
+                    # 部分厂商没有 /models 端点 — 改 ping /v1/models 或 /
+                    print(f"  ⚠️  404 — 该 provider 可能不暴露 /models(不代表 LLM 调用会失败)")
+                else:
+                    print(f"  ⚠️  HTTP {resp.status_code}")
+        except Exception as e:
+            err = str(e)
+            if "ConnectError" in type(e).__name__ or "ConnectionError" in type(e).__name__:
+                print(f"  ❌ 网络不通 — {s.llm_base_url}")
+                issues.append("LLM 网络不通")
+            elif "SSL" in err or "certificate" in err.lower():
+                print(f"  ❌ SSL 错误 — {err[:120]}")
+                issues.append("LLM SSL 错误")
+            else:
+                print(f"  ⚠️  {type(e).__name__}: {str(e)[:120]}")
+
+    # 汇总
+    print(f"\n{'=' * 60}")
+    if issues:
+        print(f"❌ 发现 {len(issues)} 个问题:")
+        for i, it in enumerate(issues, 1):
+            print(f"  {i}. {it}")
+    else:
+        print("✅ 健康检查通过")
+    print("=" * 60)
+    # 关闭 Qdrant 客户端,避免 Python 关闭时的 __del__ ImportError
+    import contextlib
+    with contextlib.redirect_stderr(open(os.devnull, "w")):
+        _cleanup()
+    return 0
+
+
 def cmd_ask(args: argparse.Namespace) -> int:
     try:
         _preload()
@@ -186,10 +369,11 @@ def cmd_ask(args: argparse.Namespace) -> int:
     spinner = Spinner("思考中")
     first_token = threading.Event()
     spinner.start()
+    final_state: dict = {}
     try:
         # spinner 独占一行,token 来时 spinner 关闭并自动换行,内容接续
         # 用机器人 icon 标识助手回答
-        run_with_state(
+        final_state = run_with_state(
             args.question,
             on_token=_make_token_callback_with_prefix(spinner, first_token, f"{ASSISTANT_ICON} "),
             on_phase=_make_phase_callback(spinner, first_token),
@@ -205,11 +389,24 @@ def cmd_ask(args: argparse.Namespace) -> int:
     print()
     if args.debug:
         print("\n[debug]")
-        print("  query_type:", final.get("query_type"))
-        print("  mentioned_herbs:", final.get("mentioned_herbs"))
-        print("  triggered_contrains:", final.get("triggered_contrains"))
-        print("  guardrail_blocked:", final.get("guardrail_blocked"))
-        print("  guardrail_reason:", final.get("guardrail_reason"))
+        print("  query_type:", final_state.get("query_type"))
+        print("  mentioned_herbs:", final_state.get("mentioned_herbs"))
+        print("  triggered_contrains:", final_state.get("triggered_contrains"))
+        print("  guardrail_blocked:", final_state.get("guardrail_blocked"))
+        print("  guardrail_reason:", final_state.get("guardrail_reason"))
+        retrieved = final_state.get("retrieved_docs", []) or []
+        print(f"  retrieved_docs_count: {len(retrieved)}")
+        for i, d in enumerate(retrieved, 1):
+            md = d.metadata or {}
+            print(
+                f"    [{i}] type={md.get('type','?')} "
+                f"name={md.get('herb') or md.get('formula') or md.get('condition') or md.get('id','?')} "
+                f"source={md.get('source','-')}"
+            )
+        if args.show_sources and retrieved:
+            print("\n[source preview]")
+            for i, d in enumerate(retrieved, 1):
+                print(f"  [{i}] {(d.page_content or '').strip()[:200].replace(chr(10), ' ')}…")
     # 清理 Qdrant(ask 模式没有 _cleanup,这里补一下,避免 traceback)
     import contextlib
     with contextlib.redirect_stderr(open(os.devnull, "w")):
@@ -266,10 +463,36 @@ def cmd_chat(args: argparse.Namespace) -> int:
     print("=" * 60)
     print("本助手不提供开方、剂量、个人化诊疗建议。")
     print("如身体不适请前往医院就诊。")
-    print("输入 'q' / 'quit' / 'exit' 退出。")
+    print()
+    print("常用命令:")
+    print("  /examples  显示可问示例")
+    print("  /clear     清空本轮对话上下文(但保留历史)")
+    print("  /history   显示当前对话上下文")
+    print("  q / quit   退出")
+    print()
     print("支持 ↑↓ 历史 / ←→ 光标 / Ctrl+C 中断")
     print("=" * 60)
     sys.stdout.flush()
+
+    # 多轮对话上下文(只在本轮 session 中保留,不落盘到 ~/.bencao_history)
+    conv: list[dict[str, str]] = []
+    MAX_TURNS = 6  # 保留最近 6 个回合,折算 3 轮对话
+
+    def _push_history(user: str, assistant: str) -> None:
+        conv.append({"user": user, "assistant": assistant})
+        # 截断,只保留最近 N 轮
+        if len(conv) > MAX_TURNS:
+            del conv[: len(conv) - MAX_TURNS]
+
+    EXAMPLES = [
+        "什么是归脾汤?",
+        "附子有什么功效?",
+        "半夏和附子能一起用吗?",
+        "感冒分几种?",
+        "失眠的中医常见证型有哪些?",
+        "孕妇能用大黄吗?",
+        "糖尿病在中医里叫什么?",
+    ]
 
     try:
         while True:
@@ -281,7 +504,32 @@ def cmd_chat(args: argparse.Namespace) -> int:
             user_input = user_input.strip()
             if not user_input:
                 continue
-            if user_input.lower() in {"q", "quit", "exit", "退出"}:
+            low = user_input.lower()
+            # ===== 斜杠命令 =====
+            if user_input in ("/examples", "/example", "示例", "/ 帮助", "/help"):
+                print()
+                print("💡 你可以这样提问:")
+                for i, ex in enumerate(EXAMPLES, 1):
+                    print(f"  {i}. {ex}")
+                print()
+                continue
+            if user_input == "/clear":
+                conv.clear()
+                print("🧹 对话上下文已清空。")
+                continue
+            if user_input == "/history":
+                if not conv:
+                    print("(当前对话上下文为空)")
+                else:
+                    print("\n🗂  当前对话上下文:")
+                    for i, t in enumerate(conv, 1):
+                        print(f"  [{i}] 用户: {t.get('user','')[:80]}")
+                        a = t.get("assistant", "")
+                        a_short = a if len(a) <= 120 else a[:120] + "…"
+                        print(f"      助手: {a_short}")
+                    print()
+                continue
+            if low in {"q", "quit", "exit", "退出"}:
                 print("再见。")
                 break
             try:
@@ -289,17 +537,21 @@ def cmd_chat(args: argparse.Namespace) -> int:
                 spinner = Spinner("思考中")
                 first_token = threading.Event()
                 spinner.start()
+                final_state: dict = {}
                 try:
                     # spinner 独占一行,token 到达时自动清行续写
                     # 用机器人 icon 标识助手回答
-                    run_with_state(
+                    final_state = run_with_state(
                         user_input,
                         on_token=_make_token_callback_with_prefix(spinner, first_token, f"{ASSISTANT_ICON} "),
                         on_phase=_make_phase_callback(spinner, first_token),
+                        history=list(conv),  # 拷贝传入,内部不修改
                     )
                 finally:
                     if not first_token.is_set():
                         spinner.stop()
+                # 把本轮结果并入上下文
+                _push_history(user_input, final_state.get("final_response", ""))
                 print()
             except Exception as e:
                 sys.stderr.write(f"\n⚠️  出错:{type(e).__name__}: {e}\n")
@@ -325,14 +577,23 @@ def main() -> int:
     p_ask = sub.add_parser("ask", help="单次提问")
     p_ask.add_argument("question", help="问题")
     p_ask.add_argument("--debug", action="store_true", help="打印调试信息")
+    p_ask.add_argument(
+        "--show-sources",
+        action="store_true",
+        help="额外打印检索到的文档前 200 字(便于核对知识来源)",
+    )
 
     sub.add_parser("chat", help="交互式对话")
+    sub.add_parser("status", help="查看知识库索引与配置状态")
+    sub.add_parser("doctor", help="诊断环境(配置、网络、知识库、LLM 连通性)")
 
     args = parser.parse_args()
     return {
         "ingest": cmd_ingest,
         "ask": cmd_ask,
         "chat": cmd_chat,
+        "status": cmd_status,
+        "doctor": cmd_doctor,
     }[args.cmd](args)
 
 

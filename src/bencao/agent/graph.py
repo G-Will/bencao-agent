@@ -53,6 +53,7 @@ def run_with_state(
     *,
     on_token: Callable[[str], None] | None = None,
     on_phase: Callable[[str], None] | None = None,
+    history: list[dict[str, str]] | None = None,
 ) -> dict:
     """流式入口.
 
@@ -68,10 +69,13 @@ def run_with_state(
         - "retrieve"    知识库检索
         - "generate"    LLM 生成
         - "post_check"  后置检查
+
+    history (可选): 多轮对话历史 [{"user": str, "assistant": str}, ...],
+        用于 LLM 上下文. 不参与检索/安全逻辑.
     """
     # 1) 同步跑前 3 个节点(无 LLM,即时)
     on_phase and on_phase("guardrail")
-    state = _run_until_retrieve(user_input, on_phase=on_phase)
+    state = _run_until_retrieve(user_input, on_phase=on_phase, history=history)
 
     # 2) 决定流式 / 非流式
     use_stream = on_token is not None and not state.get("guardrail_blocked")
@@ -98,13 +102,14 @@ def _run_until_retrieve(
     user_input: str,
     *,
     on_phase: Callable[[str], None] | None = None,
+    history: list[dict[str, str]] | None = None,
 ) -> dict:
     """同步跑前 3 个节点: guardrail -> route -> retrieve."""
     from bencao.agent.nodes.guardrail import guardrail_node
     from bencao.agent.nodes.route import route_node
     from bencao.agent.nodes.retrieve import retrieve_node
 
-    state: dict = {"user_input": user_input}
+    state: dict = {"user_input": user_input, "history": history or []}
     state = {**state, **guardrail_node(state)}
     on_phase and on_phase("route")
     state = {**state, **route_node(state)}

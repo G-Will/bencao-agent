@@ -59,18 +59,46 @@ class HybridRetriever:
         Returns:
             写入的文档数.
         """
+        import sys
         docs = load_seed_documents()
         self._docs = docs
 
         # 处理 Qdrant collection
         collection_exists = self._client.collection_exists(self.COLLECTION_NAME)
+
+        # 维度一致性检查:如果 collection 已存在,但 vector dim 与当前 embedding 模型不一致,必须重建
+        # 否则后续 similarity_search 会因维度不一致而报错或静默失败
+        existing_dim: int | None = None
+        if collection_exists:
+            try:
+                info = self._client.get_collection(self.COLLECTION_NAME)
+                vectors_cfg = getattr(info, "config", None)
+                params = getattr(vectors_cfg, "params", None) if vectors_cfg else None
+                if params is not None and getattr(params, "vectors", None) is not None:
+                    existing_dim = params.vectors.size
+                elif params is not None and getattr(params, "vectors_count", None) is not None:
+                    # 多向量场景: 取第一个
+                    existing_dim = params.vectors_count
+            except Exception:
+                # 取不到就不强求
+                existing_dim = None
+
+        if existing_dim is not None and existing_dim != self._embeddings.dim:
+            sys.stderr.write(
+                f"⚠️  集合 {self.COLLECTION_NAME} 已存在但维度是 {existing_dim},"
+                f"当前 embedding 模型 {self._embeddings.dim} 维不匹配。"
+                f"将自动重建(若要保留旧数据,请用 bencao ingest --force 或换回原模型)。\n"
+            )
+            sys.stderr.flush()
+            self._client.delete_collection(self.COLLECTION_NAME)
+            collection_exists = False
+
         if force_recreate and collection_exists:
             self._client.delete_collection(self.COLLECTION_NAME)
             collection_exists = False
 
         if not collection_exists:
             # 自己创建 collection
-            from langchain_qdrant import FastEmbedSparse
             from qdrant_client.http import models as qmodels
 
             self._client.create_collection(

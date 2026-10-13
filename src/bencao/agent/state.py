@@ -10,6 +10,9 @@ from langchain_core.documents import Document
 class AgentState(TypedDict, total=False):
     # 用户输入
     user_input: str
+    # 多轮对话历史(可选): [{"user": str, "assistant": str}, ...]
+    # 多轮记忆仅作 LLM 上下文提示用; 不参与安全/检索逻辑
+    history: list[dict[str, str]]
     # Guardrail 结果
     guardrail_blocked: bool
     guardrail_message: str
