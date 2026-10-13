@@ -170,6 +170,8 @@ class TestHybridIngest:
             info = MagicMock()
             info.config.params.vectors.size = existing_dim
             client.get_collection.return_value = info
+        # scroll 返回 (空点列表, 无 next_offset), 让 _fetch_existing_ids 安全解包
+        client.scroll.return_value = ([], None)
         r._client = client
         r._embeddings = MagicMock(dim=512)
         r._vector_store = MagicMock()

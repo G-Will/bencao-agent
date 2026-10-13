@@ -166,8 +166,18 @@ def cmd_ingest(args: argparse.Namespace) -> int:
     from bencao.config import get_settings
     print("开始构建知识库索引...")
     r = HybridRetriever(get_settings())
-    n = r.ingest(force_recreate=args.force)
-    print(f"✓ 索引完成,共写入 {n} 篇文档")
+    written, skipped = r.ingest(
+        force_recreate=args.force,
+        only_new=args.only_new,
+    )
+    if written and skipped:
+        print(f"✓ 索引完成:新增 {written} 条,跳过 {skipped} 条(已存在)")
+    elif written:
+        print(f"✓ 索引完成,共写入 {written} 篇文档")
+    elif skipped:
+        print(f"✓ 索引已是最新,跳过 {skipped} 条已存在文档,无新增")
+    else:
+        print("✓ 索引完成(0 篇文档)")
     return 0
 
 
@@ -571,8 +581,21 @@ def main() -> int:
     )
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    p_ingest = sub.add_parser("ingest", help="构建/重建知识库索引")
-    p_ingest.add_argument("--force", action="store_true", help="强制重建")
+    p_ingest = sub.add_parser("ingest", help="构建/重建知识库索引(默认增量)")
+    p_ingest.add_argument("--force", action="store_true", help="强制重建(忽略已有数据)")
+    p_ingest.add_argument(
+        "--only-new",
+        dest="only_new",
+        action="store_true",
+        default=True,
+        help="[默认] 只 upsert seed 中尚未存在的 ID(增量入库)",
+    )
+    p_ingest.add_argument(
+        "--all",
+        dest="only_new",
+        action="store_false",
+        help="全量 upsert(覆盖已存在的文档,与 --force 区别是不重建 collection)",
+    )
 
     p_ask = sub.add_parser("ask", help="单次提问")
     p_ask.add_argument("question", help="问题")

@@ -179,8 +179,9 @@ docker run -d -p 6333:6333 qdrant/qdrant
 ### 4. 导入种子知识库(首次)
 
 ```bash
-uv run bencao ingest
-# 强制重建:uv run bencao ingest --force
+uv run bencao ingest                  # 增量入库:只 upsert seed 中尚未存在的 ID
+uv run bencao ingest --force          # 强制重建:删 collection,全量写入
+uv run bencao ingest --all            # 全量 upsert(不重建 collection,覆盖已有)
 ```
 
 种子数据共 **32 条**:17 herb / 6 formula / 3 contrain / 4 condition / 2 concept。
@@ -208,7 +209,7 @@ uv run bencao ask "附子怎么吃?" --debug
 
 ```
 bencao
-├── ingest [--force]      构建/重建知识库索引(首次或换数据后)
+├── ingest [--force | --all]   构建/重建知识库索引(默认增量,只 upsert 新 ID)
 ├── ask <question> [--debug] [--show-sources]   单次提问
 │       --debug         打印 query_type / mentioned_herbs / triggered_contrains
 │       --show-sources  同时打印检索到的文档前 200 字(便于核对知识来源)
