@@ -424,6 +424,17 @@ def cmd_ask(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_web(args: argparse.Namespace) -> int:
+    """启动 Gradio Web UI(单轮问答 + 流式输出 + 历史侧栏 + 检索来源 + 诊断信息).
+
+    与 CLI chat 完全共享 agent.graph.run_with_state 流水线:
+    guardrail / route / retrieve / generate / post_check 五节点不变,
+    安全护栏与检索逻辑零绕过。
+    """
+    from bencao.web import cmd_web as _web_cmd_web
+    return _web_cmd_web(args)
+
+
 USER_ICON = "🙋"   # 举手的人
 ASSISTANT_ICON = "🤖"  # 机器人
 
@@ -610,6 +621,18 @@ def main() -> int:
     sub.add_parser("status", help="查看知识库索引与配置状态")
     sub.add_parser("doctor", help="诊断环境(配置、网络、知识库、LLM 连通性)")
 
+    p_web = sub.add_parser(
+        "web",
+        help="启动 Gradio Web UI(127.0.0.1:7860,流式 + 历史侧栏 + 检索来源 + 诊断信息)",
+    )
+    p_web.add_argument("--host", default="127.0.0.1", help="监听地址(默认 127.0.0.1)")
+    p_web.add_argument("--port", type=int, default=7860, help="监听端口(默认 7860)")
+    p_web.add_argument(
+        "--share",
+        action="store_true",
+        help="生成 72 小时公网链接(Gradio 特性,需要外网)",
+    )
+
     args = parser.parse_args()
     return {
         "ingest": cmd_ingest,
@@ -617,6 +640,7 @@ def main() -> int:
         "chat": cmd_chat,
         "status": cmd_status,
         "doctor": cmd_doctor,
+        "web": cmd_web,
     }[args.cmd](args)
 
 

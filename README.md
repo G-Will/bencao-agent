@@ -218,6 +218,7 @@ bencao
 │       /history        显示当前对话上下文
 │       /clear          清空本轮对话上下文(保留历史)
 │       q / quit        退出
+├── web [--host HOST] [--port PORT] [--share]   启动 Gradio Web UI(默认 127.0.0.1:7860)
 ├── status                查看 LLM/Embedding/Qdrant 配置与索引状态(只读,不发网络请求)
 └── doctor                诊断环境:env → embedding → Qdrant → LLM 网络连通性
 ```
@@ -228,6 +229,59 @@ bencao
 - 预热 retriever(把 Qdrant client 拉起,索引准备好)
 
 **多轮对话上下文**:`bencao chat` 会在 session 内记住最近 3 轮对话,作为 LLM 上下文提示;不参与检索/安全逻辑。退出时自动清空(不落盘到 `~/.bencao_history`)。可用 `/clear` 显式清空。
+
+---
+
+## 🌐 Web UI
+
+为不熟悉终端的用户提供 Gradio Web 界面,**与 CLI 共享同一套 agent.graph 流水线**(guardrail → route → retrieve → generate → post_check),安全护栏与检索逻辑零绕过。
+
+### 启动
+
+```bash
+# 默认监听 127.0.0.1:7860
+uv run bencao web
+
+# 自定义端口/暴露到局域网
+uv run bencao web --host 0.0.0.0 --port 7860
+
+# 生成 72 小时公网链接(Gradio share,需要外网)
+uv run bencao web --share
+```
+
+启动后浏览器打开 `http://127.0.0.1:7860` 即可。
+
+### 界面分区
+
+| 区域 | 功能 |
+|---|---|
+| **左侧对话区** | Gradio Chatbot + 输入框 + 提交按钮 + 示例点击区 |
+| **当前阶段指示** | 🛡安全检查 → 🧭分析意图 → 📚检索知识库 → ✨生成回答 → 🔍最终复核 |
+| **📚 检索来源** | 列出本轮检索到的所有文档(`[1] type=herb name=附子 source=seed`) |
+| **🔬 诊断信息** | query_type / mentioned_herbs / triggered_contrains / guardrail 状态 |
+| **🗂 多轮上下文** | 显示 session 内最近 6 轮对话(折 3 轮),与 CLI /history 等价 |
+
+### 斜杠命令
+
+Web 输入框内直接输入(同 CLI):
+
+- `/examples` — 列出可问示例
+- `/clear` — 清空多轮上下文
+- `/history` — 查看当前多轮上下文
+
+### 验证
+
+- `uv run bencao web` 后浏览器访问 `http://127.0.0.1:7860`
+- 输入"什么是归脾汤?" → 流式回答 + 右侧检索来源出现 1 条 formula 文档
+- 输入"半夏和附子能一起用吗?" → 诊断信息出现 `triggered_contrains: 十八反`
+- 关闭浏览器 → Web session 退出(多轮上下文不落盘)
+
+### 安全与一致性
+
+- 所有 Web 提问走 `agent.graph.run_with_state`,与 CLI 完全相同
+- Guardrail / route / retrieve / generate / post_check 五节点不变
+- 不引入新的生成路径,不引入新的检索路径
+- 毒剧药阻断、配伍禁忌触发、安全尾巴追加均复用 CLI 逻辑
 
 ---
 
