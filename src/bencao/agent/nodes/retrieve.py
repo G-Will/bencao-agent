@@ -63,10 +63,31 @@ def retrieve_node(state: AgentState) -> AgentState:
                         "source": rule.source,
                     })
 
-    # 4) 格式化检索摘要给 LLM
+    # 4) 外部文献通道(可选,默认关闭)
+    #    - enable_literature=False 时:跳过,行为与今天完全一致
+    #    - enable_literature=True 时:调用 LiteratureClient.search() 追加文献
+    #      到 retrieved_docs 与 retrieved_summary(不替换现有 BM25 + Dense)
+    literature_docs = _maybe_fetch_literature(text)
+    if literature_docs:
+        from dataclasses import dataclass
+        # 包装为 HybridSearchResult 兼容结构,让后续摘要渲染逻辑复用
+        @dataclass
+        class _LitResult:
+            document: any
+        for d in literature_docs:
+            results.append(_LitResult(document=d))
+
+    # 5) 格式化检索摘要给 LLM
     parts: list[str] = []
     for i, r in enumerate(results, 1):
         md = r.document.metadata
+        # 文献类条目特殊显示:title + source
+        if md.get("type") == "literature":
+            title = md.get("title", "")
+            source = md.get("source", "")
+            body = r.document.page_content.strip()
+            parts.append(f"[{i}] literature - 《{title}》(source: {source})\n{body}\n")
+            continue
         herb_or_formula = md.get("herb") or md.get("formula") or md.get("condition") or md.get("id", "")
         title = f"[{i}] {md.get('type', 'doc')} - {herb_or_formula} (source: {md.get('source', '')})"
         body = r.document.page_content.strip()
@@ -80,3 +101,43 @@ def retrieve_node(state: AgentState) -> AgentState:
         "retrieved_summary": summary,
         "triggered_contrains": triggered,
     }
+
+
+def _maybe_fetch_literature(query: str) -> list:
+    """根据 Settings.enable_literature 决定是否调用 LiteratureClient.
+
+    Returns:
+        list of langchain Document(若有);否则 [].
+
+    安全约束:
+    - enable_literature=False → 不实例化任何客户端,行为与今天完全一致
+    - 客户端不可用(is_available=False)→ 静默跳过,不报错
+    - 客户端调用异常 → 静默跳过 + 打印警告到 stderr,不阻断主流程
+    """
+    import sys
+    try:
+        from bencao.config import get_settings
+        s = get_settings()
+    except Exception:
+        return []
+    if not s.enable_literature:
+        return []
+
+    try:
+        from bencao.literature import LocalStubLiteratureClient
+        client = LocalStubLiteratureClient()
+    except Exception as e:
+        sys.stderr.write(f"⚠️  LiteratureClient 初始化失败:{type(e).__name__}: {e}\n")
+        sys.stderr.flush()
+        return []
+
+    if not client.is_available():
+        return []
+
+    try:
+        docs = client.search(query, k=3)
+        return [d.to_langchain_document() for d in docs]
+    except Exception as e:
+        sys.stderr.write(f"⚠️  LiteratureClient.search() 失败:{type(e).__name__}: {e}\n")
+        sys.stderr.flush()
+        return []

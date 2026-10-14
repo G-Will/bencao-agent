@@ -222,6 +222,7 @@ bencao
 ├── status                查看 LLM/Embedding/Qdrant 配置与索引状态(只读,不发网络请求)
 ├── doctor                诊断环境:env → embedding → Qdrant → LLM 网络连通性
 └── profile {show|set|unset|clear}   用户偏好(过敏 + 体质 + 备注,本地 JSON)
+└── literature {status|search}   外部文献通道(本地 stub + 抽象接口,默认关闭)
 ```
 
 所有命令启动时都会:
@@ -334,6 +335,65 @@ uv run bencao profile clear
 - 多用户 / 云端同步(本地 JSON 即可,够 demo)
 - 自动从对话抽取偏好(NLP 抽取需要更严谨,放后续)
 - 加密存储(本地 demo,假设用户机器可信)
+
+---
+
+## 📚 扩展:外部医学文献
+
+本草智能体的种子知识库覆盖 32 条核心条目(常用药/方剂/禁忌/病证),足以回答入门级问题。
+**深度临床证据、最新药典、中医药典籍原文**等需要外部权威文献支撑。
+
+本期为后续接入**知网 / 万方 / PubMed** 等真实 API 铺好通道(默认关闭,不改变默认 UX)。
+
+### 命令
+
+```bash
+# 查看当前启用状态
+uv run bencao literature status
+
+# 测试本地 stub 客户端检索(不依赖 ENABLE_LITERATURE 配置,直接调 local_stub)
+uv run bencao literature search "附子 半夏" -k 3
+```
+
+### 启用外部文献通道
+
+在 `.env` 里设置:
+
+```bash
+ENABLE_LITERATURE=true
+```
+
+重启 CLI / Web 即可。**默认 `False`,不改变默认 UX。**
+
+### 工作机制
+
+| 阶段 | 行为 |
+|---|---|
+| `enable_literature=False`(默认) | `retrieve_node` 不实例化任何 LiteratureClient,行为与之前完全一致 |
+| `enable_literature=True` | `retrieve_node` 调 `LocalStubLiteratureClient.search(query, k=3)`,把返回的 `LiteratureDoc` 转成 langchain `Document`,**追加**到 `retrieved_docs` 与 `retrieved_summary`(不替换现有 BM25 + Dense 检索结果) |
+| 客户端不可用 / 调用异常 | 静默跳过 + 打印警告到 stderr,不阻断主流程 |
+
+### 抽象接口
+
+```python
+# src/bencao/literature/base.py
+class LiteratureClient(ABC):
+    name: str  # "local_stub" / "remote_cnki" / ...
+    def search(self, query: str, k: int = 3) -> list[LiteratureDoc]: ...
+    def is_available(self) -> bool: ...
+```
+
+接入真实 API(知网/万方/PubMed)只需:
+
+1. 继承 `LiteratureClient`,实现 `search` 与 `is_available`
+2. 在 `retrieve_node._maybe_fetch_literature()` 里替换 `LocalStubLiteratureClient()` 为新客户端
+3. 配置 API key(`.env`)+ 处理反爬/限流
+
+### 不在本期
+
+- 知网 / 万方 / PubMed 的真实 API 接入(需要 API 凭证,本期先把通道打通)
+- 文献元数据存到 Qdrant(规模小,运行时拉取即可)
+- 反爬与限流处理(真实接入时再考虑)
 
 ---
 

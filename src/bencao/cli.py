@@ -564,6 +564,65 @@ def cmd_profile_clear(args: argparse.Namespace) -> int:  # noqa: ARG001
     return 0
 
 
+# ============================================================
+# 外部文献通道子命令(literature)
+# ============================================================
+
+
+def cmd_literature_status(args: argparse.Namespace) -> int:  # noqa: ARG001
+    """`bencao literature status` —— 显示当前启用状态 + 客户端."""
+    from bencao.config import get_settings
+
+    s = get_settings()
+    print("=" * 60)
+    print("📚 本草智能体 · 外部文献通道")
+    print("=" * 60)
+    print(f"  启用:{'✅ True' if s.enable_literature else '❌ False'}")
+    print("  客户端:local_stub(本期固定;后续可接 CNKI / 万方 / PubMed)")
+    print()
+    print("  启用方法:")
+    print("    1. 编辑 .env,设置 ENABLE_LITERATURE=true")
+    print("    2. 重启 CLI / Web 即可")
+    print()
+    print("  说明:")
+    print("    - 默认 False,不改变默认 UX")
+    print("    - 启用后,retrieve 节点会追加本地 stub 客户端返回的文献")
+    print("    - 不替换现有 BM25 + Dense 检索结果")
+    print("=" * 60)
+    return 0
+
+
+def cmd_literature_search(args: argparse.Namespace) -> int:
+    """`bencao literature search <query>` —— 测试本地 stub 客户端.
+
+    不依赖 ENABLE_LITERATURE 配置,直接调用 local_stub.
+    用于离线 demo 与调试.
+    """
+    from bencao.literature import LocalStubLiteratureClient
+
+    client = LocalStubLiteratureClient()
+    docs = client.search(args.query, k=args.k)
+    print("=" * 60)
+    print(f"📚 文献检索(本地 stub):{args.query!r}")
+    print("=" * 60)
+    if not docs:
+        print("  (无结果)")
+        return 0
+    for i, d in enumerate(docs, 1):
+        print(f"\n[{i}] 《{d.title}》")
+        if d.authors:
+            print(f"    作者:{', '.join(d.authors)}")
+        if d.year:
+            print(f"    年份:{d.year}")
+        print(f"    来源:{d.source}")
+        if d.url:
+            print(f"    链接:{d.url}")
+        if d.abstract:
+            print(f"    摘要:{d.abstract}")
+    print()
+    return 0
+
+
 USER_ICON = "🙋"   # 举手的人
 ASSISTANT_ICON = "🤖"  # 机器人
 
@@ -815,6 +874,23 @@ def main() -> int:
     p_profile_clear = profile_sub.add_parser("clear", help="清空整个 profile")
     p_profile_clear.set_defaults(_profile_handler=cmd_profile_clear)
 
+    # literature 子命令
+    p_lit = sub.add_parser(
+        "literature",
+        help="外部文献通道(本地 stub + 抽象接口,为后续知网/万方接入铺路)",
+    )
+    lit_sub = p_lit.add_subparsers(dest="lit_cmd", required=True)
+
+    p_lit_status = lit_sub.add_parser("status", help="显示当前启用状态与客户端")
+    p_lit_status.set_defaults(_lit_handler=cmd_literature_status)
+
+    p_lit_search = lit_sub.add_parser("search", help="测试本地 stub 客户端检索")
+    p_lit_search.add_argument("query", help="检索关键词")
+    p_lit_search.add_argument(
+        "-k", type=int, default=3, help="返回条数(默认 3)"
+    )
+    p_lit_search.set_defaults(_lit_handler=cmd_literature_search)
+
     args = parser.parse_args()
     cmd_map = {
         "ingest": cmd_ingest,
@@ -828,6 +904,12 @@ def main() -> int:
         handler = getattr(args, "_profile_handler", None)
         if handler is None:
             parser.error("profile 需要子命令:show / set / unset / clear")
+            return 2  # unreachable
+        return handler(args)
+    if args.cmd == "literature":
+        handler = getattr(args, "_lit_handler", None)
+        if handler is None:
+            parser.error("literature 需要子命令:status / search")
             return 2  # unreachable
         return handler(args)
     return cmd_map[args.cmd](args)
