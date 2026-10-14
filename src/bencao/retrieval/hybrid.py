@@ -50,29 +50,62 @@ class HybridRetriever:
         self._bm25: BM25Retriever | None = None
         self._vector_store: QdrantVectorStore | None = None
 
-    def ingest(self, *, force_recreate: bool = False) -> int:
+    def ingest(
+        self,
+        *,
+        force_recreate: bool = False,
+        only_new: bool = True,
+    ) -> tuple[int, int]:
         """从 seed 加载并写入 Qdrant + 构建 BM25 索引.
 
         Args:
             force_recreate: 是否强制重建 collection.
+            only_new: True 时,只 upsert seed 中尚未出现在 collection 的 ID;
+                False 时全量 upsert(覆盖语义).
 
         Returns:
-            写入的文档数.
+            (written, skipped) — 实际写入的文档数,跳过(已存在)的文档数.
         """
+        import sys
         docs = load_seed_documents()
         self._docs = docs
 
         # 处理 Qdrant collection
         collection_exists = self._client.collection_exists(self.COLLECTION_NAME)
+
+        # 维度一致性检查:如果 collection 已存在,但 vector dim 与当前 embedding 模型不一致,必须重建
+        # 否则后续 similarity_search 会因维度不一致而报错或静默失败
+        existing_dim: int | None = None
+        if collection_exists:
+            try:
+                info = self._client.get_collection(self.COLLECTION_NAME)
+                vectors_cfg = getattr(info, "config", None)
+                params = getattr(vectors_cfg, "params", None) if vectors_cfg else None
+                if params is not None and getattr(params, "vectors", None) is not None:
+                    existing_dim = params.vectors.size
+                elif params is not None and getattr(params, "vectors_count", None) is not None:
+                    # 多向量场景: 取第一个
+                    existing_dim = params.vectors_count
+            except Exception:
+                # 取不到就不强求
+                existing_dim = None
+
+        if existing_dim is not None and existing_dim != self._embeddings.dim:
+            sys.stderr.write(
+                f"⚠️  集合 {self.COLLECTION_NAME} 已存在但维度是 {existing_dim},"
+                f"当前 embedding 模型 {self._embeddings.dim} 维不匹配。"
+                f"将自动重建(若要保留旧数据,请用 bencao ingest --force 或换回原模型)。\n"
+            )
+            sys.stderr.flush()
+            self._client.delete_collection(self.COLLECTION_NAME)
+            collection_exists = False
+
         if force_recreate and collection_exists:
             self._client.delete_collection(self.COLLECTION_NAME)
             collection_exists = False
 
         if not collection_exists:
-            # 自己创建 collection
-            from langchain_qdrant import FastEmbedSparse
-            from qdrant_client.http import models as qmodels
-
+            # 自己创建 collection,全量写入
             self._client.create_collection(
                 collection_name=self.COLLECTION_NAME,
                 vectors_config=qmodels.VectorParams(
@@ -88,6 +121,8 @@ class HybridRetriever:
                 retrieval_mode=RetrievalMode.DENSE,
             )
             self._vector_store.add_documents(docs)
+            written = len(docs)
+            skipped = 0
         else:
             self._vector_store = QdrantVectorStore(
                 client=self._client,
@@ -95,13 +130,58 @@ class HybridRetriever:
                 embedding=self._embeddings,
                 retrieval_mode=RetrievalMode.DENSE,
             )
-            # collection 已存在时,补缺失的(简单实现:全量 upsert)
-            # 注意:实际生产应做 hash 去重,这里 demo 简化
-            self._vector_store.add_documents(docs)
+            if only_new:
+                # 增量路径:scroll 出已有 ID,只 upsert 新出现的
+                existing_ids = self._fetch_existing_ids()
+                new_docs = [
+                    d for d in docs
+                    if (d.metadata.get("id") or "") not in existing_ids
+                ]
+                written = len(new_docs)
+                skipped = len(docs) - written
+                if new_docs:
+                    self._vector_store.add_documents(new_docs)
+                if skipped:
+                    sys.stderr.write(
+                        f"⏭  跳过 {skipped} 条已存在文档,新增 {written} 条\n"
+                    )
+                    sys.stderr.flush()
+            else:
+                # 全量 upsert(覆盖语义)
+                self._vector_store.add_documents(docs)
+                written = len(docs)
+                skipped = 0
 
-        # BM25 索引
+        # BM25 索引:始终从 seed 重建(seed 是权威数据源,数据量小,毫秒级)
         self._bm25 = BM25Retriever(docs)
-        return len(docs)
+        return written, skipped
+
+    def _fetch_existing_ids(self) -> set[str]:
+        """从 Qdrant 拉取 collection 内全部文档的 metadata.id.
+
+        LangChain QdrantVectorStore 把 Document.metadata 嵌套存到 payload["metadata"],
+        所以要从 payload.metadata.id 读.
+        """
+        existing: set[str] = set()
+        offset = None
+        while True:
+            points, next_offset = self._client.scroll(
+                collection_name=self.COLLECTION_NAME,
+                limit=100,
+                offset=offset,
+                with_payload=True,
+                with_vectors=False,
+            )
+            for p in points:
+                payload = getattr(p, "payload", None) or {}
+                meta = payload.get("metadata") or {}
+                doc_id = meta.get("id")
+                if doc_id:
+                    existing.add(doc_id)
+            if next_offset is None:
+                break
+            offset = next_offset
+        return existing
 
     def is_ready(self) -> bool:
         return self._bm25 is not None and self._vector_store is not None

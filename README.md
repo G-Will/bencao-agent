@@ -179,11 +179,12 @@ docker run -d -p 6333:6333 qdrant/qdrant
 ### 4. 导入种子知识库(首次)
 
 ```bash
-uv run bencao ingest
-# 强制重建:uv run bencao ingest --force
+uv run bencao ingest                  # 增量入库:只 upsert seed 中尚未存在的 ID
+uv run bencao ingest --force          # 强制重建:删 collection,全量写入
+uv run bencao ingest --all            # 全量 upsert(不重建 collection,覆盖已有)
 ```
 
-种子数据共 **33 条**:18 herb / 6 formula / 3 contrain / 4 condition / 2 concept。
+种子数据共 **32 条**:17 herb / 6 formula / 3 contrain / 4 condition / 2 concept。
 首次会同时触发 embedding 模型下载,看到 `🔧 加载知识库索引(首次较慢...)` 是正常的。
 
 ### 5. 启动 CLI
@@ -208,15 +209,191 @@ uv run bencao ask "附子怎么吃?" --debug
 
 ```
 bencao
-├── ingest [--force]      构建/重建知识库索引(首次或换数据后)
-├── ask <question> [--debug]   单次提问(--debug 打印中间状态)
-└── chat                  交互式对话(q / quit / exit / 退出 结束;Ctrl+C 中断)
+├── ingest [--force | --all]   构建/重建知识库索引(默认增量,只 upsert 新 ID)
+├── ask <question> [--debug] [--show-sources]   单次提问
+│       --debug         打印 query_type / mentioned_herbs / triggered_contrains
+│       --show-sources  同时打印检索到的文档前 200 字(便于核对知识来源)
+├── chat                  交互式对话(支持上下文记忆)
+│       /examples       显示可问示例
+│       /history        显示当前对话上下文
+│       /clear          清空本轮对话上下文(保留历史)
+│       q / quit        退出
+├── web [--host HOST] [--port PORT] [--share]   启动 Gradio Web UI(默认 127.0.0.1:7860)
+├── status                查看 LLM/Embedding/Qdrant 配置与索引状态(只读,不发网络请求)
+├── doctor                诊断环境:env → embedding → Qdrant → LLM 网络连通性
+└── profile {show|set|unset|clear}   用户偏好(过敏 + 体质 + 备注,本地 JSON)
+└── literature {status|search}   外部文献通道(本地 stub + 抽象接口,默认关闭)
 ```
 
 所有命令启动时都会:
 - 自动清理 Qdrant 残留的 `.lock` 文件(若上一次崩溃)
 - 检测 embedding 模型是否已完整下载,已下载则切到离线模式
 - 预热 retriever(把 Qdrant client 拉起,索引准备好)
+
+**多轮对话上下文**:`bencao chat` 会在 session 内记住最近 3 轮对话,作为 LLM 上下文提示;不参与检索/安全逻辑。退出时自动清空(不落盘到 `~/.bencao_history`)。可用 `/clear` 显式清空。
+
+---
+
+## 🌐 Web UI
+
+为不熟悉终端的用户提供 Gradio Web 界面,**与 CLI 共享同一套 agent.graph 流水线**(guardrail → route → retrieve → generate → post_check),安全护栏与检索逻辑零绕过。
+
+### 启动
+
+```bash
+# 默认监听 127.0.0.1:7860
+uv run bencao web
+
+# 自定义端口/暴露到局域网
+uv run bencao web --host 0.0.0.0 --port 7860
+
+# 生成 72 小时公网链接(Gradio share,需要外网)
+uv run bencao web --share
+```
+
+启动后浏览器打开 `http://127.0.0.1:7860` 即可。
+
+### 界面分区
+
+| 区域 | 功能 |
+|---|---|
+| **左侧对话区** | Gradio Chatbot + 输入框 + 提交按钮 + 示例点击区 |
+| **当前阶段指示** | 🛡安全检查 → 🧭分析意图 → 📚检索知识库 → ✨生成回答 → 🔍最终复核 |
+| **📚 检索来源** | 列出本轮检索到的所有文档(`[1] type=herb name=附子 source=seed`) |
+| **🔬 诊断信息** | query_type / mentioned_herbs / triggered_contrains / guardrail 状态 |
+| **🗂 多轮上下文** | 显示 session 内最近 6 轮对话(折 3 轮),与 CLI /history 等价 |
+
+### 斜杠命令
+
+Web 输入框内直接输入(同 CLI):
+
+- `/examples` — 列出可问示例
+- `/clear` — 清空多轮上下文
+- `/history` — 查看当前多轮上下文
+
+### 验证
+
+- `uv run bencao web` 后浏览器访问 `http://127.0.0.1:7860`
+- 输入"什么是归脾汤?" → 流式回答 + 右侧检索来源出现 1 条 formula 文档
+- 输入"半夏和附子能一起用吗?" → 诊断信息出现 `triggered_contrains: 十八反`
+- 关闭浏览器 → Web session 退出(多轮上下文不落盘)
+
+### 安全与一致性
+
+- 所有 Web 提问走 `agent.graph.run_with_state`,与 CLI 完全相同
+- Guardrail / route / retrieve / generate / post_check 五节点不变
+- 不引入新的生成路径,不引入新的检索路径
+- 毒剧药阻断、配伍禁忌触发、安全尾巴追加均复用 CLI 逻辑
+
+---
+
+## 👤 用户偏好
+
+记录用户的**体质、过敏药材、备注**,让再次提问时得到贴合自身情况的安全提醒。
+
+存储位置:`~/.bencao/profiles.json`(本地 JSON,无外部依赖)。
+
+### 命令
+
+```bash
+# 查看
+uv run bencao profile show
+
+# 设置(append 模式,可多次 --allergy)
+uv run bencao profile set --allergy "附子" --allergy "半夏"
+uv run bencao profile set --constitution "阳虚" --constitution "气虚"
+uv run bencao profile set --notes "曾对何首乌过敏"
+
+# 移除特定项
+uv run bencao profile unset --allergy "半夏"
+uv run bencao profile unset --constitution "阳虚"
+uv run bencao profile unset --notes           # 清空备注
+
+# 清空整个 profile
+uv run bencao profile clear
+```
+
+### 行为
+
+- 提问时若 `mentioned_herbs` 与 `profile.allergies` **命中**,回答末尾**追加软提醒**:
+
+  > ⚠️ **过敏提醒**:您登记对「附子」过敏。本次回答涉及这些药材,请结合自身情况留意,如出现皮疹/呼吸困难等不适,请立即停用并就医。
+
+- 提醒仅是**软提示**,**不**替代 `post_check` 的硬护栏:
+  - 毒剧药阻断、配伍禁忌触发、就医引导依然 100% 生效
+  - Guardrail 已阻断的提问**不**追加过敏提醒(用户已被拒,无需再提)
+
+### 安全约束
+
+- 偏好只追加软提醒,**不**降低任何安全护栏
+- 偏好**不**参与检索打分、不参与 LLM prompt 中的"权威信息"(仅在回答末尾追加)
+- 偏好文件损坏 / 缺失 → 视为空偏好(CLI 永不因此启动失败)
+- 偏好写入采用**原子写**(先 `.tmp` 再 `rename`),崩溃不留半文件
+
+### 不在本期
+
+- 多用户 / 云端同步(本地 JSON 即可,够 demo)
+- 自动从对话抽取偏好(NLP 抽取需要更严谨,放后续)
+- 加密存储(本地 demo,假设用户机器可信)
+
+---
+
+## 📚 扩展:外部医学文献
+
+本草智能体的种子知识库覆盖 32 条核心条目(常用药/方剂/禁忌/病证),足以回答入门级问题。
+**深度临床证据、最新药典、中医药典籍原文**等需要外部权威文献支撑。
+
+本期为后续接入**知网 / 万方 / PubMed** 等真实 API 铺好通道(默认关闭,不改变默认 UX)。
+
+### 命令
+
+```bash
+# 查看当前启用状态
+uv run bencao literature status
+
+# 测试本地 stub 客户端检索(不依赖 ENABLE_LITERATURE 配置,直接调 local_stub)
+uv run bencao literature search "附子 半夏" -k 3
+```
+
+### 启用外部文献通道
+
+在 `.env` 里设置:
+
+```bash
+ENABLE_LITERATURE=true
+```
+
+重启 CLI / Web 即可。**默认 `False`,不改变默认 UX。**
+
+### 工作机制
+
+| 阶段 | 行为 |
+|---|---|
+| `enable_literature=False`(默认) | `retrieve_node` 不实例化任何 LiteratureClient,行为与之前完全一致 |
+| `enable_literature=True` | `retrieve_node` 调 `LocalStubLiteratureClient.search(query, k=3)`,把返回的 `LiteratureDoc` 转成 langchain `Document`,**追加**到 `retrieved_docs` 与 `retrieved_summary`(不替换现有 BM25 + Dense 检索结果) |
+| 客户端不可用 / 调用异常 | 静默跳过 + 打印警告到 stderr,不阻断主流程 |
+
+### 抽象接口
+
+```python
+# src/bencao/literature/base.py
+class LiteratureClient(ABC):
+    name: str  # "local_stub" / "remote_cnki" / ...
+    def search(self, query: str, k: int = 3) -> list[LiteratureDoc]: ...
+    def is_available(self) -> bool: ...
+```
+
+接入真实 API(知网/万方/PubMed)只需:
+
+1. 继承 `LiteratureClient`,实现 `search` 与 `is_available`
+2. 在 `retrieve_node._maybe_fetch_literature()` 里替换 `LocalStubLiteratureClient()` 为新客户端
+3. 配置 API key(`.env`)+ 处理反爬/限流
+
+### 不在本期
+
+- 知网 / 万方 / PubMed 的真实 API 接入(需要 API 凭证,本期先把通道打通)
+- 文献元数据存到 Qdrant(规模小,运行时拉取即可)
+- 反爬与限流处理(真实接入时再考虑)
 
 ---
 
@@ -284,12 +461,16 @@ uv run --extra dev pytest
 # 看覆盖率:uv run --extra dev pytest --cov=bencao
 ```
 
-**77 项测试**,覆盖:
+**94 项测试**,覆盖:
 - 19 种代表性毒剧药在 `parametrize` 测试中 100% 命中
 - 23 条十八反 + 8 条十九畏 配伍检查
 - 妊娠禁用/慎用 + 老人/儿童/哺乳 特殊人群
 - Guardrail 三层入口优先级
 - 种子数据完整性(structure / content / format)
+- Route 路由节点(query_type 推断 + mentioned_herbs 长名优先去重)
+- Generate 节点(history 多轮上下文提示)
+- Post-check 兜底(毒药覆盖 / 安全尾巴追加)
+- HybridRetriever.ingest 维度不匹配 → 自动重建
 
 `pytest-asyncio` 用 `asyncio_mode = "auto"`,无需手动 mark。
 
@@ -364,6 +545,22 @@ rm -f .qdrant_data/.lock
 LLM_BASE_URL=https://api.minimaxi.com/v1
 ```
 **不要**用 `platform.minimaxi.com`(那是营销站,会返回 HTML)。
+
+### 不知道哪里出问题
+
+直接跑诊断:
+```bash
+uv run bencao doctor
+```
+会逐项检查 .env / API key / embedding 缓存 / Qdrant 索引 / LLM 网络,给出可操作的修复提示。
+
+### 切换 embedding 模型后检索报错
+
+切换 `EMBEDDING_MODEL`(如 `bge-small-zh-v1.5` 512 维 → `bge-m3` 1024 维)后,旧 Qdrant 集合维度不匹配。本项目 `ingest` 会**自动检测并重建**,无需 `bencao ingest --force`。
+若仍遇到问题:
+```bash
+uv run bencao ingest --force
+```
 
 ### LLM 调用失败 / 401 / 超时
 

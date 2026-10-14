@@ -40,6 +40,11 @@ class Settings(BaseSettings):
     max_retrieval_results: int = 8
     max_conversation_turns: int = 10
 
+    # 外部文献通道(默认关闭,不改变默认 UX)
+    # True 时 retrieve 节点会追加 LiteratureClient.search() 返回的文献
+    # 到 retrieved_docs(不替换现有 BM25 + Dense 检索结果)
+    enable_literature: bool = False
+
     # Logging
     log_level: str = "INFO"
 
