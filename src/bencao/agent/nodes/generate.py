@@ -13,6 +13,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from bencao.agent.state import AgentState
 from bencao.llm.chat import create_chat_model
+from bencao.user_profile import find_allergy_warnings, format_allergy_warning_block
 
 
 SYSTEM_PROMPT = """你是一位严谨、温和、专业的「中草药科普与安全用药学习助手」,由执业中医师团队参与设计。
@@ -111,10 +112,38 @@ def generate_node(state: AgentState) -> AgentState:
             "final_response": _format_llm_error(e, model),
         }
 
+    # 用户偏好:过敏提醒(仅 soft reminder,不替代 post_check 安全判定)
+    final = _append_allergy_warning_if_any(final, state)
+
     return {
         **state,
         "final_response": final,
     }
+
+
+def _append_allergy_warning_if_any(response: str, state: dict) -> str:
+    """从 state.mentioned_herbs vs 用户偏好 allergies 派生提醒追加到末尾.
+
+    安全约束:
+    - 若 guardrail_blocked,不追加(用户已被拒,无需提醒)
+    - 不修改 LLM 输出的主体内容,只在末尾 append
+    - post_check 仍照常执行(本函数不绕过任何安全逻辑)
+    """
+    if state.get("guardrail_blocked"):
+        return response
+    from bencao.user_profile import ProfileStore
+
+    mentioned = state.get("mentioned_herbs") or []
+    if not mentioned:
+        return response
+    try:
+        profile = ProfileStore().get()
+    except Exception:
+        return response
+    hits = find_allergy_warnings(mentioned, profile.allergies)
+    if not hits:
+        return response
+    return response + format_allergy_warning_block(hits)
 
 
 def _build_human_message(
@@ -270,6 +299,30 @@ def generate_stream(state: AgentState):
     except Exception as e:
         # 流式错误:yield 错误信息
         yield "\n\n" + _format_llm_error(e, model)
+        return
+
+    # 用户偏好:过敏提醒(soft reminder,在所有 LLM 输出之后追加)
+    warning = _compute_allergy_warning_for_state(state)
+    if warning:
+        yield warning
+
+
+def _compute_allergy_warning_for_state(state: dict) -> str:
+    """派生过敏提醒文本;若不命中返回空串.给 generate_stream 用."""
+    if state.get("guardrail_blocked"):
+        return ""
+    mentioned = state.get("mentioned_herbs") or []
+    if not mentioned:
+        return ""
+    try:
+        from bencao.user_profile import ProfileStore
+        profile = ProfileStore().get()
+    except Exception:
+        return ""
+    hits = find_allergy_warnings(mentioned, profile.allergies)
+    if not hits:
+        return ""
+    return format_allergy_warning_block(hits)
 
 
 def _format_llm_error(exc: Exception, model) -> str:

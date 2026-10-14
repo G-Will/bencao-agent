@@ -220,7 +220,8 @@ bencao
 │       q / quit        退出
 ├── web [--host HOST] [--port PORT] [--share]   启动 Gradio Web UI(默认 127.0.0.1:7860)
 ├── status                查看 LLM/Embedding/Qdrant 配置与索引状态(只读,不发网络请求)
-└── doctor                诊断环境:env → embedding → Qdrant → LLM 网络连通性
+├── doctor                诊断环境:env → embedding → Qdrant → LLM 网络连通性
+└── profile {show|set|unset|clear}   用户偏好(过敏 + 体质 + 备注,本地 JSON)
 ```
 
 所有命令启动时都会:
@@ -282,6 +283,57 @@ Web 输入框内直接输入(同 CLI):
 - Guardrail / route / retrieve / generate / post_check 五节点不变
 - 不引入新的生成路径,不引入新的检索路径
 - 毒剧药阻断、配伍禁忌触发、安全尾巴追加均复用 CLI 逻辑
+
+---
+
+## 👤 用户偏好
+
+记录用户的**体质、过敏药材、备注**,让再次提问时得到贴合自身情况的安全提醒。
+
+存储位置:`~/.bencao/profiles.json`(本地 JSON,无外部依赖)。
+
+### 命令
+
+```bash
+# 查看
+uv run bencao profile show
+
+# 设置(append 模式,可多次 --allergy)
+uv run bencao profile set --allergy "附子" --allergy "半夏"
+uv run bencao profile set --constitution "阳虚" --constitution "气虚"
+uv run bencao profile set --notes "曾对何首乌过敏"
+
+# 移除特定项
+uv run bencao profile unset --allergy "半夏"
+uv run bencao profile unset --constitution "阳虚"
+uv run bencao profile unset --notes           # 清空备注
+
+# 清空整个 profile
+uv run bencao profile clear
+```
+
+### 行为
+
+- 提问时若 `mentioned_herbs` 与 `profile.allergies` **命中**,回答末尾**追加软提醒**:
+
+  > ⚠️ **过敏提醒**:您登记对「附子」过敏。本次回答涉及这些药材,请结合自身情况留意,如出现皮疹/呼吸困难等不适,请立即停用并就医。
+
+- 提醒仅是**软提示**,**不**替代 `post_check` 的硬护栏:
+  - 毒剧药阻断、配伍禁忌触发、就医引导依然 100% 生效
+  - Guardrail 已阻断的提问**不**追加过敏提醒(用户已被拒,无需再提)
+
+### 安全约束
+
+- 偏好只追加软提醒,**不**降低任何安全护栏
+- 偏好**不**参与检索打分、不参与 LLM prompt 中的"权威信息"(仅在回答末尾追加)
+- 偏好文件损坏 / 缺失 → 视为空偏好(CLI 永不因此启动失败)
+- 偏好写入采用**原子写**(先 `.tmp` 再 `rename`),崩溃不留半文件
+
+### 不在本期
+
+- 多用户 / 云端同步(本地 JSON 即可,够 demo)
+- 自动从对话抽取偏好(NLP 抽取需要更严谨,放后续)
+- 加密存储(本地 demo,假设用户机器可信)
 
 ---
 

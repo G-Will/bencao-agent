@@ -435,6 +435,135 @@ def cmd_web(args: argparse.Namespace) -> int:
     return _web_cmd_web(args)
 
 
+# ============================================================
+# 用户偏好子命令(profile)
+# ============================================================
+
+
+def cmd_profile_show(args: argparse.Namespace) -> int:  # noqa: ARG001
+    """`bencao profile show` —— 显示当前默认用户 profile."""
+    from bencao.user_profile import ProfileStore
+
+    p = ProfileStore().get()
+    print("=" * 60)
+    print("👤 本草智能体 · 用户偏好")
+    print("=" * 60)
+    print(f"  user_id      : {p.user_id}")
+    print(f"  constitution : {p.constitution if p.constitution else '_(无)_'}")
+    print(f"  allergies    : {p.allergies if p.allergies else '_(无)_'}")
+    print(f"  notes        : {p.notes if p.notes else '_(无)_'}")
+    print()
+    print("  修改:bencao profile set --allergy \"附子\"")
+    print("        bencao profile set --constitution \"阳虚\"")
+    print("        bencao profile set --notes \"曾对何首乌过敏\"")
+    print("  清空:bencao profile clear")
+    print("=" * 60)
+    return 0
+
+
+def cmd_profile_set(args: argparse.Namespace) -> int:
+    """`bencao profile set --allergy X --constitution Y --notes "..."`."""
+    from bencao.user_profile import ProfileStore
+
+    allergies = list(args.allergy or [])
+    constitutions = list(args.constitution or [])
+    notes = args.notes  # 可能是 None
+
+    if not allergies and not constitutions and notes is None:
+        print(
+            "❌ 至少指定一项:--allergy / --constitution / --notes\n"
+            "  示例:bencao profile set --allergy \"附子\""
+        )
+        return 1
+
+    store = ProfileStore()
+    p = store.get()
+
+    # allergies / constitution:append 模式(避免覆盖;支持多次 --allergy 累加)
+    if allergies:
+        # 去重保留顺序
+        seen = set(p.allergies)
+        for a in allergies:
+            a_clean = (a or "").strip()
+            if a_clean and a_clean not in seen:
+                p.allergies.append(a_clean)
+                seen.add(a_clean)
+    if constitutions:
+        seen = set(p.constitution)
+        for c in constitutions:
+            c_clean = (c or "").strip()
+            if c_clean and c_clean not in seen:
+                p.constitution.append(c_clean)
+                seen.add(c_clean)
+    if notes is not None:
+        # notes 是覆盖式
+        p.notes = notes.strip()
+
+    store.save(p)
+    print("✓ 已保存:")
+    print(f"  constitution : {p.constitution}")
+    print(f"  allergies    : {p.allergies}")
+    print(f"  notes        : {p.notes if p.notes else '_(无)_'}")
+    return 0
+
+
+def cmd_profile_unset(args: argparse.Namespace) -> int:
+    """`bencao profile unset --allergy X --constitution Y` —— 移除指定偏好."""
+    from bencao.user_profile import ProfileStore
+
+    allergies = list(args.allergy or [])
+    constitutions = list(args.constitution or [])
+    notes_clear = args.notes  # bool flag
+
+    if not allergies and not constitutions and not notes_clear:
+        print(
+            "❌ 至少指定一项:--allergy / --constitution / --notes\n"
+            "  示例:bencao profile unset --allergy \"附子\""
+        )
+        return 1
+
+    store = ProfileStore()
+    p = store.get()
+
+    changed = False
+    if allergies:
+        for a in allergies:
+            a_clean = (a or "").strip()
+            if a_clean in p.allergies:
+                p.allergies.remove(a_clean)
+                changed = True
+    if constitutions:
+        for c in constitutions:
+            c_clean = (c or "").strip()
+            if c_clean in p.constitution:
+                p.constitution.remove(c_clean)
+                changed = True
+    if notes_clear:
+        if p.notes:
+            p.notes = ""
+            changed = True
+
+    if not changed:
+        print("_(无任何匹配项被移除,profile 未变更)_")
+        return 0
+
+    store.save(p)
+    print("✓ 已更新:")
+    print(f"  constitution : {p.constitution}")
+    print(f"  allergies    : {p.allergies}")
+    print(f"  notes        : {p.notes if p.notes else '_(无)_'}")
+    return 0
+
+
+def cmd_profile_clear(args: argparse.Namespace) -> int:  # noqa: ARG001
+    """`bencao profile clear` —— 清空默认用户 profile."""
+    from bencao.user_profile import ProfileStore
+
+    ProfileStore().clear()
+    print("✓ 已清空用户偏好。")
+    return 0
+
+
 USER_ICON = "🙋"   # 举手的人
 ASSISTANT_ICON = "🤖"  # 机器人
 
@@ -633,15 +762,75 @@ def main() -> int:
         help="生成 72 小时公网链接(Gradio 特性,需要外网)",
     )
 
+    # profile 子命令(带子子命令)
+    p_profile = sub.add_parser(
+        "profile",
+        help="用户偏好(过敏 + 体质 + 备注,本地 JSON 存储)",
+    )
+    profile_sub = p_profile.add_subparsers(dest="profile_cmd", required=True)
+
+    p_profile_show = profile_sub.add_parser("show", help="显示当前 profile")
+    p_profile_show.set_defaults(_profile_handler=cmd_profile_show)
+
+    p_profile_set = profile_sub.add_parser("set", help="设置偏好(append 模式)")
+    p_profile_set.add_argument(
+        "--allergy",
+        action="append",
+        default=[],
+        help="添加过敏药材(可多次指定,append)",
+    )
+    p_profile_set.add_argument(
+        "--constitution",
+        action="append",
+        default=[],
+        help="添加体质标签(可多次指定,append)",
+    )
+    p_profile_set.add_argument(
+        "--notes",
+        default=None,
+        help="覆盖式设置备注文本",
+    )
+    p_profile_set.set_defaults(_profile_handler=cmd_profile_set)
+
+    p_profile_unset = profile_sub.add_parser("unset", help="移除偏好项")
+    p_profile_unset.add_argument(
+        "--allergy",
+        action="append",
+        default=[],
+        help="移除指定过敏药材(可多次)",
+    )
+    p_profile_unset.add_argument(
+        "--constitution",
+        action="append",
+        default=[],
+        help="移除指定体质标签(可多次)",
+    )
+    p_profile_unset.add_argument(
+        "--notes",
+        action="store_true",
+        help="清空备注文本",
+    )
+    p_profile_unset.set_defaults(_profile_handler=cmd_profile_unset)
+
+    p_profile_clear = profile_sub.add_parser("clear", help="清空整个 profile")
+    p_profile_clear.set_defaults(_profile_handler=cmd_profile_clear)
+
     args = parser.parse_args()
-    return {
+    cmd_map = {
         "ingest": cmd_ingest,
         "ask": cmd_ask,
         "chat": cmd_chat,
         "status": cmd_status,
         "doctor": cmd_doctor,
         "web": cmd_web,
-    }[args.cmd](args)
+    }
+    if args.cmd == "profile":
+        handler = getattr(args, "_profile_handler", None)
+        if handler is None:
+            parser.error("profile 需要子命令:show / set / unset / clear")
+            return 2  # unreachable
+        return handler(args)
+    return cmd_map[args.cmd](args)
 
 
 if __name__ == "__main__":
